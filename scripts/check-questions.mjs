@@ -81,7 +81,7 @@ if (failures.length > 0) {
 console.log('検証OK: 問題データは仕様通りです。')
 
 // 読解補助の分割を検証。TypeScript の開発依存を使って実装そのものを読み込む。
-const ts = await import('typescript')
+const { default: ts } = await import('typescript')
 const readingSource = readFileSync(path.join(__dirname, '..', 'src', 'lib', 'reading.ts'), 'utf8')
 const compiled = ts.transpileModule(readingSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
 const { splitReadingLines } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))

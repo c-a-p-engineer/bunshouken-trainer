@@ -609,3 +609,5 @@ progress::-moz-progress-bar { background:#2a9b84; border-radius:99px; }
  .mobile-top-title small{font-size:.65rem}
 }
 @media(max-width:360px){.mobile-top-title strong{font-size:.9rem}.mobile-top-title small{font-size:.6rem}.mobile-top .reading-toggle{padding:4px 5px}.reading-toggle-icon{display:none}}
+
+.sentence-line:focus-visible{outline:2px solid #2b80df;outline-offset:2px}.sentence-empty .sentence-line{cursor:default}

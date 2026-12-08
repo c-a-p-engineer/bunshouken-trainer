@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { splitReadingLines } from './lib/reading'
 import { playFeedback, loadFeedback, saveFeedback, type FeedbackOptions } from './lib/feedback'
 import {
@@ -92,7 +92,7 @@ function ReadingPassage({text,onJump}:{text:string;onJump?:()=>void}){
   return <div className="reading-block" ref={panelRef}>
     <div className="reading-toolbar"><span className="reading-label">本文・資料</span><ReadingToggle/>{onJump&&<button className="reading-jump" onClick={onJump}>設問へ ↓</button>}</div>
     {exam&&enabled&&<p className="reading-exam-note">読解補助ON（本番では使えません）</p>}
-    {enabled?<div className="passage sentence-passage" aria-label="一文ずつ表示">{groups.map((group,p)=> <div key={p} className={'sentence-paragraph'+(group.length===1&&group[0]===''?' sentence-empty':'')}>{group.map((line,i)=>{const id=p+':'+i;return <span key={id} className={'sentence-line'+(focus===id?' sentence-focused':'')} onClick={()=>setFocus(v=>v===id?null:id)}>{line}</span>})}</div>)}</div>:<div className="passage reading-passage" aria-label="原文表示">{text}</div>}
+    {enabled?<div className="passage sentence-passage" aria-label="一文ずつ表示">{groups.map((group,p)=> <div key={p} className={'sentence-paragraph'+(group.length===1&&group[0]===''?' sentence-empty':'')}>{group.map((line,i)=>{const id=p+':'+i;return <span key={id} className={'sentence-line'+(focus===id?' sentence-focused':'')} {...(line.trim()?{role:'button',tabIndex:0,'aria-pressed':focus===id,onClick:()=>setFocus(v=>v===id?null:id),onKeyDown:(e:KeyboardEvent<HTMLSpanElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setFocus(v=>v===id?null:id)}}}:{})}>{line}</span>})}</div>)}</div>:<div className="passage reading-passage" aria-label="原文表示">{text}</div>}
     {enabled&&<p className="reading-hint">一文をタップすると目印を付けられます。原文は変更しません。</p>}
   </div>
 }
