@@ -79,3 +79,15 @@ if (failures.length > 0) {
   process.exit(1)
 }
 console.log('検証OK: 問題データは仕様通りです。')
+
+// 読解補助の分割を検証。TypeScript の開発依存を使って実装そのものを読み込む。
+const ts = await import('typescript')
+const readingSource = readFileSync(path.join(__dirname, '..', 'src', 'lib', 'reading.ts'), 'utf8')
+const compiled = ts.transpileModule(readingSource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText
+const { splitReadingLines } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))
+const readingCases = [["これは一文です。次の文です。",[["これは一文です。","次の文です。"]]],["　段落です。\n\n次の段落です。",[["　段落です。"],[""],["次の段落です。"]]],["「本当？」と聞いた。彼は答えた。",[["「本当？」と聞いた。","彼は答えた。"]]],["資料（A：3.5%）を確認する。次へ。",[["資料（A：3.5%）を確認する。","次へ。"]]],["A：200人／8人\nB：300人／9人",[["A：200人／8人"],["B：300人／9人"]]],["驚いた！？しかし事実だ。",[["驚いた！？","しかし事実だ。"]]],["一文。 二文。",[["一文。"," 二文。"]]],["",[[""]]]]
+for (const [input, expected] of readingCases) {
+  const actual = splitReadingLines(input)
+  if (JSON.stringify(actual) !== JSON.stringify(expected) || actual.map(p => p.join('')).join('\n') !== input) throw new Error('読解補助の分割に失敗: ' + input)
+}
+console.log('読解補助: ' + readingCases.length + ' ケース検証OK')

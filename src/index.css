@@ -565,3 +565,47 @@ progress::-moz-progress-bar { background:#2a9b84; border-radius:99px; }
 }
 @media(max-width:360px){.app{padding-left:8px;padding-right:8px}.mobile-top{margin-left:-8px;margin-right:-8px;padding-left:8px;padding-right:8px}.launch-card strong{font-size:.8rem}.launch-card small{font-size:.65rem}.dock-item{font-size:.62rem}.focus-mode .option{padding:10px 8px}.answer-action-buttons .btn{font-size:.82rem}}
 @media(prefers-reduced-motion:reduce){.auto-progress{animation:none!important}}
+
+/* Reading aid: one-tap original/sentence view, preserved text, no answer clues. */
+.reading-block{min-width:0;margin:8px 0 14px}
+.reading-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:0 0 7px}
+.reading-label{font-size:.78rem;color:var(--muted);font-weight:700;margin-right:auto}
+.reading-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid #c7d2e7;border-radius:10px;min-height:44px;padding:7px 10px;background:#fff;color:#42516a;font:inherit;font-size:.82rem;font-weight:700;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.reading-toggle.active{background:#e7efff;border-color:#7f9ce0;color:#254ca8}
+.reading-toggle strong{font-size:.72rem;border-radius:5px;background:#e8ecf2;padding:2px 5px;color:#42516a;line-height:1.4}
+.reading-toggle.active strong{background:#3856c6;color:white}
+.reading-toggle-icon{display:inline-flex}
+.reading-toggle svg{width:17px;height:17px}
+.reading-toggle:focus-visible,.reading-jump:focus-visible{outline:3px solid #2b80df;outline-offset:2px}
+.reading-jump{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 10px;color:#3856c6;font:inherit;font-size:.82rem;font-weight:700;border:1px solid #dbe2ee;background:#fff;border-radius:10px;cursor:pointer;touch-action:manipulation}
+.reading-block .passage{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.sentence-passage{display:block;padding:9px!important;border:1px solid #dbe2ee;background:#fff!important}
+.sentence-paragraph{display:flex;flex-direction:column;gap:7px;white-space:pre-wrap}
+.sentence-paragraph+.sentence-paragraph{margin-top:13px}
+.sentence-paragraph.sentence-empty{margin:0;min-height:10px}
+.sentence-empty .sentence-line{padding:0;min-height:0;background:transparent;border:0}
+.sentence-line{display:block;min-width:0;padding:9px 11px;border-radius:7px;border-left:3px solid #dce5f6;background:#f5f7fb;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+.sentence-line.sentence-focused{background:#fff5d6;border-left-color:#c48b18}
+.reading-hint,.reading-exam-note{font-size:.75rem;line-height:1.5;color:var(--muted);margin:5px 0}
+.reading-exam-note{color:#825514;font-weight:700}
+.question-heading{display:flow-root;scroll-margin-top:96px;min-width:0}
+.back-to-passage{float:right;margin:0 0 4px 10px}
+.passage-anchor{scroll-margin-top:96px}
+.mobile-top .reading-toggle{display:none}
+@media(max-width:700px){
+ .mobile-top{gap:6px}
+ .mobile-top .reading-toggle{display:inline-flex;flex-shrink:0;min-height:44px;padding:4px 7px;gap:3px;font-size:.69rem;flex-direction:column;line-height:1.2}
+ .mobile-top .reading-toggle .reading-toggle-icon{display:none}
+ .mobile-top .reading-toggle strong{font-size:.67rem}
+ .reading-toolbar{gap:6px}
+ .reading-toolbar .reading-toggle,.reading-jump{min-height:44px;font-size:.79rem}
+ .reading-label{font-size:.76rem}
+ .reading-block .passage{font-size:1rem;line-height:1.95}
+ .sentence-line{font-size:1rem;padding:10px 9px;line-height:1.9}
+ .sentence-paragraph{gap:6px}
+ .focus-mode .passage-anchor,.focus-mode .question-heading{scroll-margin-top:calc(145px + env(safe-area-inset-top,0px))}
+ .screen-writing .passage-anchor,.screen-writing .question-heading{scroll-margin-top:calc(80px + env(safe-area-inset-top,0px))}
+ .back-to-passage{float:none;display:flex;margin:4px 0 0 auto;width:max-content}
+ .mobile-top-title small{font-size:.65rem}
+}
+@media(max-width:360px){.mobile-top-title strong{font-size:.9rem}.mobile-top-title small{font-size:.6rem}.mobile-top .reading-toggle{padding:4px 5px}.reading-toggle-icon{display:none}}

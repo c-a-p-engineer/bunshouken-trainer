@@ -1,4 +1,5 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { splitReadingLines } from './lib/reading'
 import { playFeedback, loadFeedback, saveFeedback, type FeedbackOptions } from './lib/feedback'
 import {
   CATEGORIES,
@@ -75,6 +76,26 @@ function todayCount(attempts: Attempt[]): number {
   return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
 }
 
+const ReadingContext=createContext<{enabled:boolean;change:(value:boolean)=>void;exam:boolean}>({enabled:true,change:()=>{},exam:false})
+const READING_KEY='bunshouken-trainer:reading-aid:v1'
+function loadReadingAid(){try{return localStorage.getItem(READING_KEY)!=='off'}catch{return true}}
+function ReadingToggle({compact=false}:{compact?:boolean}){
+  const {enabled,change,exam}=useContext(ReadingContext)
+  return <button type="button" className={'reading-toggle'+(compact?' compact':'')+(enabled?' active':'')} aria-pressed={enabled} aria-label={'一文表示 '+(enabled?'オン':'オフ')+(exam?'（模試のみ）':'')} onClick={()=>change(!enabled)}><span className="reading-toggle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 6h16M4 12h12M4 18h16"/><path d="M19 10v4"/></svg></span><span>一文表示</span><strong>{enabled?'ON':'OFF'}</strong></button>
+}
+function ReadingPassage({text,onJump}:{text:string;onJump?:()=>void}){
+  const {enabled,exam}=useContext(ReadingContext)
+  const groups=useMemo(()=>splitReadingLines(text),[text])
+  const panelRef=useRef<HTMLDivElement>(null)
+  const [focus,setFocus]=useState<string|null>(null)
+  useEffect(()=>setFocus(null),[text,enabled])
+  return <div className="reading-block" ref={panelRef}>
+    <div className="reading-toolbar"><span className="reading-label">本文・資料</span><ReadingToggle/>{onJump&&<button className="reading-jump" onClick={onJump}>設問へ ↓</button>}</div>
+    {exam&&enabled&&<p className="reading-exam-note">読解補助ON（本番では使えません）</p>}
+    {enabled?<div className="passage sentence-passage" aria-label="一文ずつ表示">{groups.map((group,p)=> <div key={p} className={'sentence-paragraph'+(group.length===1&&group[0]===''?' sentence-empty':'')}>{group.map((line,i)=>{const id=p+':'+i;return <span key={id} className={'sentence-line'+(focus===id?' sentence-focused':'')} onClick={()=>setFocus(v=>v===id?null:id)}>{line}</span>})}</div>)}</div>:<div className="passage reading-passage" aria-label="原文表示">{text}</div>}
+    {enabled&&<p className="reading-hint">一文をタップすると目印を付けられます。原文は変更しません。</p>}
+  </div>
+}
 const FeedbackContext=createContext<{options:FeedbackOptions;change:(next:FeedbackOptions)=>void}>({options:{auto:true,sound:true,haptic:true},change:()=>{}})
 function FeedbackControls({compact=false}:{compact?:boolean}) {
   const {options,change}=useContext(FeedbackContext)
@@ -89,8 +110,12 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [feedback,setFeedback]=useState(loadFeedback)
   const [editing,setEditing]=useState(false)
+  const [readingAid,setReadingAid]=useState(loadReadingAid)
+  const [mockReadingAid,setMockReadingAid]=useState(false)
+  const changeReadingAid=(value:boolean)=>{if(tab==='mock'){setMockReadingAid(value);return}setReadingAid(value);try{localStorage.setItem(READING_KEY,value?'on':'off')}catch{/* session only */}}
   const [menuOpen,setMenuOpen]=useState(false)
   const focusMode=['quiz','review','diagnostic','practice','mock'].includes(tab)
+  const readingScreen=focusMode||tab==='writing'
   const changeFeedback=(next:FeedbackOptions)=>{setFeedback(next);saveFeedback(next)}
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [grade, setGrade] = useState<string>('2級')
@@ -113,13 +138,14 @@ export default function App() {
     return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
-  const go = (next: Tab) => { setMenuOpen(false);setEditing(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
+  const go = (next: Tab) => { setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
   }
 
   return (
+    <ReadingContext.Provider value={{enabled:tab==='mock'?mockReadingAid:readingAid,change:changeReadingAid,exam:tab==='mock'}}>
     <FeedbackContext.Provider value={{options:feedback,change:changeFeedback}}>
     <div className={'app screen-'+tab+(focusMode?' focus-mode':'')+(editing?' keyboard-editing':'')}
       onFocusCapture={e=>{if(e.target instanceof HTMLTextAreaElement)setEditing(true)}}
@@ -127,6 +153,7 @@ export default function App() {
       <header className="mobile-top">
         {focusMode?<button className="mobile-back" onClick={()=>{if(tab!=='mock'||window.confirm('模試画面から離れますか？ 未提出の回答は保存されません。'))go('home')}} aria-label="ホームへ戻る">‹</button>:<span className="mobile-brand"><NavIcon tab="home"/></span>}
         <div className="mobile-top-title"><strong>{focusMode?TABS.find(t=>t.id===tab)?.label:'文章検トレーナー'}</strong><small>{focusMode?'文章検 2級 · 非公式':'文章検 2級対策 · 非公式'}</small></div>
+        {readingScreen&&<ReadingToggle compact/>}
         {focusMode&&tab!=='mock'?<details className="quick-settings"><summary aria-label="演出設定"><NavIcon tab="settings"/></summary><div className="quick-settings-panel"><strong>演出設定</strong><FeedbackControls/></div></details>:!focusMode?<button className="mobile-menu-btn" aria-expanded={menuOpen} aria-controls="mobile-menu-panel" onClick={()=>setMenuOpen(v=>!v)}><NavIcon tab="settings"/>メニュー</button>:null}
       </header>
       {menuOpen&&!focusMode&&<div className="mobile-menu-panel" id="mobile-menu-panel">{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} onClick={()=>go(t.id)} className="btn"><NavIcon tab={t.id}/>{t.label}</button>)}</div>}
@@ -199,6 +226,7 @@ export default function App() {
       </footer>
     </div>
     </FeedbackContext.Provider>
+    </ReadingContext.Provider>
   )
 }
 
@@ -294,6 +322,7 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   const advanced=useRef(false)
   const explanationRef=useRef<HTMLDivElement>(null)
   const questionRef=useRef<HTMLParagraphElement>(null)
+  const passageRef=useRef<HTMLDivElement>(null)
   const nextRef=useRef(onNext)
   nextRef.current=onNext
   const answered=selected!==null
@@ -317,8 +346,8 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   const showExplanation=answered&&(!correct||!options.auto||paused||status==='error')
   useEffect(()=>{if(showExplanation&&window.matchMedia('(max-width:700px)').matches)explanationRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[showExplanation])
   return <article className={'question-card '+(answered?(correct?'answered-right':'answered-wrong'):'')}>
-    {q.passage&&<><div className="passage reading-passage">{q.passage}</div><button className="btn jump-question" onClick={()=>questionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>設問・選択肢へ ↓</button></>}
-    <p ref={questionRef} className="question-text">{q.question}</p>
+    {q.passage&&<div ref={passageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>questionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}
+    <div className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>passageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p ref={questionRef} className="question-text">{q.question}</p></div>
     <div className="options">{order.map((i,position)=>{
       const opt=q.options[i]
       const cls='option'+(answered?(i===q.answer?' correct':i===selected?' wrong':' dim'):'')
@@ -463,6 +492,9 @@ function LessonsView({ go }: { go: (tab: Tab) => void }) {
 
 // Short, untimed optional mock. This is not the official test or official scoring.
 function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promise<void>}) {
+  const {change:changeReading}=useContext(ReadingContext)
+  const mockPassageRef=useRef<HTMLDivElement>(null)
+  const mockQuestionRef=useRef<HTMLDivElement>(null)
   const [pool,setPool]=useState<ChoiceQuestion[]>([])
   const [answers,setAnswers]=useState<Record<string,number>>({})
   const [index,setIndex]=useState(0)
@@ -486,13 +518,14 @@ function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promis
     tick();const t=window.setInterval(tick,250);return()=>window.clearInterval(t)
   },[timed,deadline,done])
   const start=()=>{
+    changeReading(false)
     const cats:CategoryId[]=['vocab','grammar','reading','data','summary','letter']
     setPool(shuffle(cats.flatMap(cat=>shuffle(choiceQuestionsByCategory(cat)).slice(0,2))).map(q=>{const order=shuffle([0,1,2,3]);return {...q,options:order.map(i=>q.options[i]) as ChoiceQuestion['options'],answer:order.indexOf(q.answer)}}));setAnswers({});setIndex(0);setDone(false);setSaveError(false);submitLock.current=false;setRemaining(900);setDeadline(timed?Date.now()+900000:0)
   }
-  if(!pool.length)return <section><h2>ミニ模擬試験</h2><p>6分野から各2問、合計12問。回答中は正解・解説・音・振動を表示せず、提出後に振り返ります。公式の模試・合格判定ではありません。記述は別メニューで練習できます。</p><label className="mock-timing"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)}/>15分の制限時間を使う（任意）</label><button className="btn primary" onClick={start}>ミニ模試を開始</button><button className="btn" onClick={()=>go('writing')}>記述練習へ</button></section>
+  if(!pool.length)return <section><h2>ミニ模擬試験</h2><p>6分野から各2問、合計12問。回答中は正解・解説・音・振動を表示せず、提出後に振り返ります。一文表示は開始時にOFFです。公式の模試・合格判定ではありません。記述は別メニューで練習できます。</p><label className="mock-timing"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)}/>15分の制限時間を使う（任意）</label><button className="btn primary" onClick={start}>ミニ模試を開始</button><button className="btn" onClick={()=>go('writing')}>記述練習へ</button></section>
   if(done){const correct=pool.filter(q=>answers[q.id]===q.answer).length;return <section><h2>ミニ模試の結果</h2><p className="big-score">{correct} / {pool.length}問正解</p><p>未回答 {pool.filter(q=>answers[q.id]===undefined).length}問。公式得点には換算していません。</p>{saving&&<p>履歴を保存中</p>}{saveError&&<p className="result ng">一部の履歴を保存できませんでした。</p>}<AnswerReview questions={pool} answers={pool.map(q=>answers[q.id]===undefined?null:answers[q.id]===q.answer)}/><button className="btn primary" disabled={saving} onClick={()=>go('home')}>学習を終える</button><button className="btn" disabled={saving} onClick={()=>setPool([])}>もう一度模試へ</button></section>}
   const q=pool[index]
-  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p>{categoryLabel(q.category)}</p>{q.passage&&<div className="passage">{q.passage}</div>}<p className="question-text">{q.question}</p><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
+  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p>{categoryLabel(q.category)}</p>{q.passage&&<div ref={mockPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>mockQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}<div ref={mockQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>mockPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
 }
 
 // ================= カテゴリ演習 =================
@@ -573,6 +606,8 @@ function FreeCard({
   onRecord: (a: Attempt) => Promise<void>
 }) {
   const draftKey='bunshouken-trainer:draft:'+q.id
+  const writingPassageRef=useRef<HTMLDivElement>(null)
+  const writingQuestionRef=useRef<HTMLDivElement>(null)
   const [text, setText] = useState(()=>{try{return localStorage.getItem(draftKey)??''}catch{return ''}})
   const [draftSaved,setDraftSaved]=useState(true)
   const [checked, setChecked] = useState<boolean[]>(q.rubric.map(() => false))
@@ -612,8 +647,8 @@ function FreeCard({
 
   return (
     <article className="question-card">
-      {q.passage && <div className="passage">{q.passage}</div>}
-      <p className="question-text">{q.question}</p>
+      {q.passage&&<div ref={writingPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>writingQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}
+      <div ref={writingQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>writingPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div>
       <textarea
         className="free-text"
         value={text}
@@ -907,6 +942,8 @@ function SettingsView({
   return (
     <section>
       <h2>設定</h2>
+      <h3>読解補助</h3>
+      <ReadingToggle/><p className="skill-note">ONで本文を一文ごとに区切り、OFFで原文表示に戻します。練習の設定は端末に保存されます。ミニ模試は毎回OFFから始まります。</p>
       <h3>回答時の演出・テンポ</h3>
       <FeedbackControls/>
       <h3>受検級</h3>
