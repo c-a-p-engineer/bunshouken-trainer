@@ -58,6 +58,18 @@ const MOBILE_TABS: {id: Tab; icon: string; label: string}[] = [
   {id:'practice', icon:'▦', label:'分野'}, {id:'writing', icon:'✎', label:'記述'},
   {id:'review', icon:'↺', label:'復習'}, {id:'history', icon:'▥', label:'記録'},
 ]
+const MOBILE_ICONS: Partial<Record<Tab,string>>={
+ home:'M3 10l9-7 9 7v10H15v-6H9v6H3z', quiz:'M8 5l12 7-12 7z',
+ practice:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ writing:'M4 20l4-1 12-12-3-3L5 16z M14 7l3 3',
+ review:'M4 10a8 8 0 1 1 2 8 M4 4v6h6',
+ history:'M4 20V12h4v8z M10 20V8h4v12z M16 20V4h4v16z',
+ settings:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',
+ mock:'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
+ diagnostic:'M4 5h16v14H4z M7 15l4-5 3 3 3-4',
+ lessons:'M3 5h8l1 2 1-2h8v14h-8l-1 2-1-2H3z M12 7v12'
+}
+function NavIcon({tab}:{tab:Tab}) {return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={MOBILE_ICONS[tab]??MOBILE_ICONS.home}/></svg>}
 function todayCount(attempts: Attempt[]): number {
   const today = new Date().toDateString()
   return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
@@ -76,6 +88,9 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [feedback,setFeedback]=useState(loadFeedback)
+  const [editing,setEditing]=useState(false)
+  const [menuOpen,setMenuOpen]=useState(false)
+  const focusMode=['quiz','review','diagnostic','practice','mock'].includes(tab)
   const changeFeedback=(next:FeedbackOptions)=>{setFeedback(next);saveFeedback(next)}
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [grade, setGrade] = useState<string>('2級')
@@ -98,7 +113,7 @@ export default function App() {
     return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
-  const go = (next: Tab) => { setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
+  const go = (next: Tab) => { setMenuOpen(false);setEditing(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
@@ -106,7 +121,15 @@ export default function App() {
 
   return (
     <FeedbackContext.Provider value={{options:feedback,change:changeFeedback}}>
-    <div className="app">
+    <div className={'app screen-'+tab+(focusMode?' focus-mode':'')+(editing?' keyboard-editing':'')}
+      onFocusCapture={e=>{if(e.target instanceof HTMLTextAreaElement)setEditing(true)}}
+      onBlurCapture={e=>{if(e.target instanceof HTMLTextAreaElement)setEditing(false)}}>
+      <header className="mobile-top">
+        {focusMode?<button className="mobile-back" onClick={()=>{if(tab!=='mock'||window.confirm('模試画面から離れますか？ 未提出の回答は保存されません。'))go('home')}} aria-label="ホームへ戻る">‹</button>:<span className="mobile-brand"><NavIcon tab="home"/></span>}
+        <div className="mobile-top-title"><strong>{focusMode?TABS.find(t=>t.id===tab)?.label:'文章検トレーナー'}</strong><small>{focusMode?'文章検 2級 · 非公式':'文章検 2級対策 · 非公式'}</small></div>
+        {focusMode&&tab!=='mock'?<details className="quick-settings"><summary aria-label="演出設定"><NavIcon tab="settings"/></summary><div className="quick-settings-panel"><strong>演出設定</strong><FeedbackControls/></div></details>:!focusMode?<button className="mobile-menu-btn" aria-expanded={menuOpen} aria-controls="mobile-menu-panel" onClick={()=>setMenuOpen(v=>!v)}><NavIcon tab="settings"/>メニュー</button>:null}
+      </header>
+      {menuOpen&&!focusMode&&<div className="mobile-menu-panel" id="mobile-menu-panel">{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} onClick={()=>go(t.id)} className="btn"><NavIcon tab={t.id}/>{t.label}</button>)}</div>}
       <header className="header">
         <h1>文章検トレーナー</h1>
         <p className="subtitle">文章読解・作成能力検定（文章検）2級対策・非公式学習アプリ</p>
@@ -134,10 +157,9 @@ export default function App() {
       </nav>
 
       <nav className="mobile-dock" aria-label="スマートフォン用メニュー">
-        {MOBILE_TABS.map(t => <button key={t.id} className={tab===t.id?'dock-item active':'dock-item'} aria-current={tab===t.id?'page':undefined} onClick={()=>go(t.id)}><span aria-hidden="true">{t.icon}</span>{t.label}</button>)}
+        {MOBILE_TABS.map(t => <button key={t.id} className={tab===t.id?'dock-item active':'dock-item'} aria-current={tab===t.id?'page':undefined} onClick={()=>go(t.id)}><NavIcon tab={t.id}/>{t.label}</button>)}
       </nav>
-      <details className="mobile-more"><summary>その他の学習・設定</summary><div>{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} className="btn" onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');go(t.id)}}>{t.label}</button>)}</div></details>
-      <main className="main">
+      <main className="main" id="main-content">
         {tab === 'home' && (
           <HomeView stats={stats} attempts={attempts} go={go} />
         )}
@@ -173,6 +195,7 @@ export default function App() {
           問題はすべてオリジナルです。公式の過去問・問題例の転載はしていません。
         </p>
         <p>学習データはお使いの端末内にのみ保存され、外部へ送信されることはありません。</p>
+        <a href="https://www.kanken.or.jp/bunshouken/" target="_blank" rel="noreferrer">文章検公式サイト</a>
       </footer>
     </div>
     </FeedbackContext.Provider>
@@ -192,26 +215,10 @@ function HomeView({
 }) {
   return (
     <section>
-      <div className="study-hero"><span className="eyebrow">LEVEL 02 / 学習ダッシュボード</span><h2>今日の5問で、<br />文章力を一歩前へ。</h2><p>短い演習を一区切りに。正解の理由まで理解しよう。</p><button className="btn hero-cta" onClick={() => go('quiz')}>5問チャレンジを始める →</button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
-      <details className="exam-facts">
-        <summary>試験の概要（2級）</summary>
-        <ul>
-          <li>実施団体：公益財団法人日本漢字能力検定協会</li>
-          <li>級：2級は最上位級</li>
-          <li>試験時間：90分</li>
-          <li>配点：200点満点</li>
-          <li>合格の目安：約70%</li>
-          <li>出題領域：基礎力（語彙・文法）／読解力（意味内容・資料分析・文章構成）／作成力（構成・表現・論説文・通信文）</li>
-        </ul>
-        <p>
-          詳しくは{' '}
-          <a href="https://www.kanken.or.jp/bunshouken/" target="_blank" rel="noreferrer">
-            文章検 公式サイト
-          </a>
-          {' '}をご確認ください。
-        </p>
-      </details>
-
+      <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の5問から。</h2><p>短い演習で文章力を磨こう。</p><button className="btn hero-cta" onClick={() => go('quiz')}>5問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <div className="quick-launch">
+        {([{id:'review',title:'誤答復習',desc:'苦手をもう一度'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
+      </div>
       <div className="stat-cards">
         <div className="stat-card">
           <span className="stat-num">{stats.today}</span>
@@ -231,23 +238,34 @@ function HomeView({
         </div>
       </div>
 
-      <div className="start-buttons">
-        <button className="btn primary" onClick={() => go('diagnostic')}>実力診断をはじめる（10問）</button>
-        <button className="btn" onClick={() => go('quiz')}>一問一答をはじめる</button>
-        <button className="btn" onClick={() => go('practice')}>カテゴリ演習をはじめる</button>
-        <button className="btn" onClick={() => go('writing')}>記述は別に練習する</button>
-        <button className="btn" onClick={() => go('mock')}>ミニ模擬試験（選択式12問）</button>
-      </div>
-
       <SkillMap attempts={attempts} go={go} />
-      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length}問に回答</span><progress max={QUESTIONS.length} value={stats.covered} aria-label="回答済みの問題数" /></div><button className="btn lesson-link" onClick={() => go('lessons')}>攻略ノートで解き方を学ぶ →</button><h3>収録問題（全{QUESTIONS.length}問・オリジナル）</h3>
+      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length}問に回答</span><progress max={QUESTIONS.length} value={stats.covered} aria-label="回答済みの問題数" /></div><details className="bank-details"><summary>収録問題（全{QUESTIONS.length}問・オリジナル）</summary>
       <ul className="category-list">
         {CATEGORIES.map((c) => (
           <li key={c.id}>
             <strong>{c.label}</strong>：{questionsByCategory(c.id).length}問 — {c.description}
           </li>
         ))}
-      </ul>
+      </ul></details>
+      <details className="exam-facts">
+        <summary>試験の概要（2級）</summary>
+        <ul>
+          <li>実施団体：公益財団法人日本漢字能力検定協会</li>
+          <li>級：2級は最上位級</li>
+          <li>試験時間：90分</li>
+          <li>配点：200点満点</li>
+          <li>合格の目安：約70%</li>
+          <li>出題領域：基礎力（語彙・文法）／読解力（意味内容・資料分析・文章構成）／作成力（構成・表現・論説文・通信文）</li>
+        </ul>
+        <p>
+          詳しくは{' '}
+          <a href="https://www.kanken.or.jp/bunshouken/" target="_blank" rel="noreferrer">
+            文章検 公式サイト
+          </a>
+          {' '}をご確認ください。
+        </p>
+      </details>
+
     </section>
   )
 }
@@ -274,6 +292,8 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   const [paused,setPaused]=useState(false)
   const lock=useRef(false)
   const advanced=useRef(false)
+  const explanationRef=useRef<HTMLDivElement>(null)
+  const questionRef=useRef<HTMLParagraphElement>(null)
   const nextRef=useRef(onNext)
   nextRef.current=onNext
   const answered=selected!==null
@@ -281,8 +301,11 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   const advance=()=>{if(advanced.current)return;advanced.current=true;nextRef.current()}
   useEffect(()=>{
     if(!correct||!options.auto||paused||status!=='saved')return
-    const timer=window.setTimeout(()=>{if(!advanced.current){advanced.current=true;nextRef.current()}},650)
-    return ()=>window.clearTimeout(timer)
+    if(document.hidden){setPaused(true);return}
+    const onHidden=()=>{if(document.hidden)setPaused(true)}
+    document.addEventListener('visibilitychange',onHidden)
+    const timer=window.setTimeout(()=>{if(!advanced.current&&!document.hidden){advanced.current=true;nextRef.current()}},650)
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',onHidden)}
   },[correct,options.auto,paused,status])
   const choose=(i:number)=>{
     if(lock.current)return
@@ -290,10 +313,12 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
     playFeedback(i===q.answer,options)
     void onAnswer(i===q.answer).then(()=>setStatus('saved')).catch(()=>setStatus('error'))
   }
-  const auto=correct&&options.auto&&!paused&&status==='saved'
+  const auto=correct&&options.auto&&!paused&&status!=='error'
+  const showExplanation=answered&&(!correct||!options.auto||paused||status==='error')
+  useEffect(()=>{if(showExplanation&&window.matchMedia('(max-width:700px)').matches)explanationRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[showExplanation])
   return <article className={'question-card '+(answered?(correct?'answered-right':'answered-wrong'):'')}>
-    {q.passage&&<div className="passage">{q.passage}</div>}
-    <p className="question-text">{q.question}</p>
+    {q.passage&&<><div className="passage reading-passage">{q.passage}</div><button className="btn jump-question" onClick={()=>questionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>設問・選択肢へ ↓</button></>}
+    <p ref={questionRef} className="question-text">{q.question}</p>
     <div className="options">{order.map((i,position)=>{
       const opt=q.options[i]
       const cls='option'+(answered?(i===q.answer?' correct':i===selected?' wrong':' dim'):'')
@@ -301,8 +326,8 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
     })}</div>
     {answered&&<><div role="status" className={correct?'result ok answer-feedback':'result ng answer-feedback'}><span className="feedback-mark" aria-hidden="true">{correct?'✓':'×'}</span><div><strong>{correct?'正解！':'不正解'}</strong><div>{correct?(auto?'次の問題へ進みます':'解説を確認できます'):'正解：'+q.options[q.answer]}</div></div></div>
     {status==='error'&&<p className="result ng">履歴を保存できませんでした。必要なら後で再挑戦してください。</p>}
-    {(!correct||!options.auto||paused||status==='error')&&<div className="explanation"><h4>解説</h4><p>{q.explanation}</p></div>}
-    <div className="answer-actions">{auto&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={status==='saving'} onClick={advance}>{nextLabel}</button></div></>}
+    {showExplanation&&<div ref={explanationRef} className="explanation"><h4>解説</h4><p>{q.explanation}</p></div>}
+    <div className={'answer-actions '+(correct?'action-correct':'action-wrong')}><span className="mobile-verdict" aria-hidden="true"><strong>{correct?'✓ 正解！':'× 不正解'}</strong>{auto&&<small>自動で次問へ</small>}</span><div className="answer-action-buttons">{auto?<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>:!correct?<button className="btn" onClick={()=>explanationRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>解説へ</button>:null}<button className="btn primary" disabled={status==='saving'} onClick={advance}>{status==='saving'?'保存中…':nextLabel}</button></div>{auto&&status==='saved'&&<span className="auto-progress" aria-hidden="true"/>}</div></>}
   </article>
 }
 
@@ -415,9 +440,9 @@ function QuizView({ onRecord, go, attempts, review=false }: { onRecord: (a: Atte
     {pool.length>0&&<><p className="big-score">{score} / {pool.length} 問正解</p><p>{review?`${score}問で再正解しました。残りは後で再挑戦できます。`:'ここで学習を終えても、解説を振り返っても大丈夫です。'}</p></>}
     {pool.length>0&&<AnswerReview questions={pool} answers={answers}/>}
     <button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう5問に挑戦'}</button>}</section>
-  return <section><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div>
+  return <section><div className="session-strip"><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div>
     <progress max={pool.length} value={answers.length} aria-label="演習の進捗" />
-    <div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}問連続正解！</strong>}</div>
+    <div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div>
     <FeedbackControls compact/>
     <ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/>
     <div className="quiz-actions"><button className="btn" onClick={()=>go('home')}>ここで終える</button></div></section>
@@ -595,6 +620,8 @@ function FreeCard({
         readOnly={saved}
         onChange={(e) => { const value=e.target.value;setText(value);try{localStorage.setItem(draftKey,value);setDraftSaved(true)}catch{setDraftSaved(false)} }}
         rows={8}
+        autoComplete="off"
+        spellCheck={false}
         placeholder="ここにあなたの答案を書いてください。外部には送信されません。"
         aria-label="答案入力欄"
       />
