@@ -1,7 +1,7 @@
 // 問題データの検証スクリプト
 // src/data/questions.ts を読み込み、以下を確認する：
-// - 問題数がちょうど200問
-// - id が q001〜q200 で重複なし
+// - 問題数がちょうど260問
+// - id が q001〜q260 で重複なし
 // - 選択式は選択肢が4つで、正解インデックスが 0〜3 の範囲内
 // - 自由記述は参考解答・自己採点基準・ChatGPTプロンプトを持つ
 // - カテゴリ別件数が仕様通り
@@ -35,16 +35,16 @@ for (let i = 0; i + 2 < blocks.length; i += 3) {
   questions.push({ kind, id, cat, diff, options: options.length, answer, hasRef, hasRubric, hasPrompt, body })
 }
 
-check(questions.length === 200, `問題数が200問ではありません: ${questions.length}問`)
+check(questions.length === 260, `問題数が260問ではありません: ${questions.length}問`)
 
 const ids = questions.map((q) => q.id)
 check(new Set(ids).size === ids.length, 'id に重複があります')
 check(
   ids.every((id, i) => id === `q${String(i + 1).padStart(3, '0')}`),
-  'id が q001〜q200 の連番になっていません',
+  'id が q001〜q260 の連番になっていません',
 )
 
-const expected = {"vocab":35,"grammar":32,"reading":46,"data":24,"summary":23,"letter":25,"essay":15}
+const expected = {"vocab":41,"grammar":42,"reading":60,"data":32,"summary":29,"letter":33,"essay":23}
 for (const [cat, n] of Object.entries(expected)) {
   const count = questions.filter((q) => q.cat === cat).length
   check(count === n, `カテゴリ ${cat} の問題数が ${n} 問ではありません: ${count}問`)
@@ -91,3 +91,10 @@ for (const [input, expected] of readingCases) {
   if (JSON.stringify(actual) !== JSON.stringify(expected) || actual.map(p => p.join('')).join('\n') !== input) throw new Error('読解補助の分割に失敗: ' + input)
 }
 console.log('読解補助: ' + readingCases.length + ' ケース検証OK')
+
+// 新規問題の同一設問・本文ペアの重複と選択肢の重複を確認。
+const bankModule = ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const { QUESTIONS } = await import('data:text/javascript;base64,'+Buffer.from(bankModule).toString('base64'))
+const seenContent=new Set()
+for(const q of QUESTIONS){const signature=q.question+'\n'+(q.passage??'');if(Number(q.id.slice(1))>200){if(seenContent.has(signature))throw new Error('問題の重複: '+q.id);if(q.kind==='choice'&&new Set(q.options).size!==4)throw new Error('選択肢の重複: '+q.id)}seenContent.add(signature)}
+console.log('追加問題の重複検査OK')

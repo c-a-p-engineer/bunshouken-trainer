@@ -454,7 +454,23 @@ function QuizView({ onRecord, go, attempts, review=false }: { onRecord: (a: Atte
     const missed=shuffle(choices.filter(q=>latest.get(q.id)?.correct===false))
     const unseen=shuffle(choices.filter(q=>!latest.has(q.id)))
     const known=shuffle(choices.filter(q=>latest.get(q.id)?.correct===true))
-    return (review?missed:[...unseen,...missed,...known]).slice(0,5)
+    // Each priority tier is kept intact; avoid repeated passages and favour variety.
+    const selected: ChoiceQuestion[]=[]
+    const usedPassages=new Set<string>()
+    const usedCategories=new Set<CategoryId>()
+    for(const tier of review?[missed]:[unseen,missed,known]){
+      const remaining=[...tier]
+      while(selected.length<5&&remaining.length){
+        let i=remaining.findIndex(q=>!usedCategories.has(q.category)&&(!q.passage||!usedPassages.has(q.passage)))
+        if(i<0)i=remaining.findIndex(q=>!q.passage||!usedPassages.has(q.passage))
+        if(i<0)break
+        const q=remaining.splice(i,1)[0]
+        selected.push(q);usedCategories.add(q.category);if(q.passage)usedPassages.add(q.passage)
+      }
+    }
+    const all=review?missed:[...unseen,...missed,...known]
+    if(selected.length<5)selected.push(...all.filter(q=>!selected.some(x=>x.id===q.id)).slice(0,5-selected.length))
+    return selected
   }
   const [pool,setPool]=useState(fresh)
   const [index,setIndex]=useState(0)
