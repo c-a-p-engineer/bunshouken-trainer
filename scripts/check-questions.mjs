@@ -1,0 +1,81 @@
+// 問題データの検証スクリプト
+// src/data/questions.ts を読み込み、以下を確認する：
+// - 問題数がちょうど100問
+// - id が q001〜q100 で重複なし
+// - 選択式は選択肢が4つで、正解インデックスが 0〜3 の範囲内
+// - 自由記述は参考解答・自己採点基準・ChatGPTプロンプトを持つ
+// - カテゴリ別件数が仕様通り
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const src = readFileSync(path.join(__dirname, '..', 'src', 'data', 'questions.ts'), 'utf8')
+
+const failures = []
+const check = (cond, msg) => {
+  if (!cond) failures.push(msg)
+}
+
+// kind / id / category / difficulty を簡易パースする
+const blocks = src.split(/kind: '(choice|free)', id: '(q\d{3})'/).slice(1)
+const questions = []
+for (let i = 0; i + 2 < blocks.length; i += 3) {
+  const kind = blocks[i]
+  const id = blocks[i + 1]
+  const body = blocks[i + 2] ?? ''
+  if (!kind || !id) break
+  const cat = body.match(/category: '(\w+)'/)?.[1]
+  const diff = Number(body.match(/difficulty: (\d)/)?.[1])
+  const options = [...body.matchAll(/options: \[([\s\S]*?)\],\n    answer:/g)]
+  const answer = Number(body.match(/answer: (\d)/)?.[1])
+  const hasRef = body.includes('referenceAnswer:')
+  const hasRubric = body.includes('rubric:')
+  const hasPrompt = body.includes('chatgptPrompt:')
+  questions.push({ kind, id, cat, diff, options: options.length, answer, hasRef, hasRubric, hasPrompt, body })
+}
+
+check(questions.length === 100, `問題数が100問ではありません: ${questions.length}問`)
+
+const ids = questions.map((q) => q.id)
+check(new Set(ids).size === ids.length, 'id に重複があります')
+check(
+  ids.every((id, i) => id === `q${String(i + 1).padStart(3, '0')}`),
+  'id が q001〜q100 の連番になっていません',
+)
+
+const expected = { vocab: 20, grammar: 15, reading: 25, data: 10, summary: 10, letter: 10, essay: 10 }
+for (const [cat, n] of Object.entries(expected)) {
+  const count = questions.filter((q) => q.cat === cat).length
+  check(count === n, `カテゴリ ${cat} の問題数が ${n} 問ではありません: ${count}問`)
+}
+
+for (const q of questions) {
+  if (q.kind === 'choice') {
+    // 選択肢は4つの文字列リテラル要素を持つこと
+    const optBlock = q.body.match(/options: \[([\s\S]*?)\],\n    answer:/)
+    const count = optBlock ? (optBlock[1].match(/'[^']*'/g) ?? []).length : 0
+    check(count === 4, `${q.id}: 選択肢が4つではありません (${count}個)`)
+    check(Number.isInteger(q.answer) && q.answer >= 0 && q.answer <= 3, `${q.id}: 正解インデックスが不正です (${q.answer})`)
+    check(q.body.includes('explanation:'), `${q.id}: 解説がありません`)
+  } else {
+    check(q.hasRef, `${q.id}: 参考解答がありません`)
+    check(q.hasRubric, `${q.id}: 自己採点基準がありません`)
+    check(q.hasPrompt, `${q.id}: ChatGPTプロンプトがありません`)
+  }
+  check([1, 2, 3].includes(q.diff), `${q.id}: 難易度が1〜3の範囲外です`)
+  check(q.cat !== undefined, `${q.id}: カテゴリがありません`)
+}
+
+const byCat = {}
+for (const q of questions) byCat[q.cat] = (byCat[q.cat] ?? 0) + 1
+console.log('問題数:', questions.length)
+console.log('カテゴリ別:', JSON.stringify(byCat))
+console.log('選択式:', questions.filter((q) => q.kind === 'choice').length, '問 / 自由記述:', questions.filter((q) => q.kind === 'free').length, '問')
+
+if (failures.length > 0) {
+  console.error('検証失敗:')
+  for (const f of failures) console.error(' -', f)
+  process.exit(1)
+}
+console.log('検証OK: 問題データは仕様通りです。')
