@@ -55,7 +55,7 @@ function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
   return latest
 }
 const MOBILE_TABS: {id: Tab; icon: string; label: string}[] = [
-  {id:'home', icon:'⌂', label:'ホーム'}, {id:'quiz', icon:'▶', label:'5問'},
+  {id:'home', icon:'⌂', label:'ホーム'}, {id:'quiz', icon:'▶', label:'演習'},
   {id:'practice', icon:'▦', label:'分野'}, {id:'writing', icon:'✎', label:'記述'},
   {id:'review', icon:'↺', label:'復習'}, {id:'history', icon:'▥', label:'記録'},
 ]
@@ -71,6 +71,29 @@ const MOBILE_ICONS: Partial<Record<Tab,string>>={
  lessons:'M3 5h8l1 2 1-2h8v14h-8l-1 2-1-2H3z M12 7v12'
 }
 function NavIcon({tab}:{tab:Tab}) {return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={MOBILE_ICONS[tab]??MOBILE_ICONS.home}/></svg>}
+type StudySize=3|5|10
+type StudyStyle='mixed'|'short'|'new'
+type StudyPlan={size:StudySize;style:StudyStyle}
+function loadStudyPlan():StudyPlan{try{const p=JSON.parse(localStorage.getItem('bunshouken-trainer:study-plan:v1')??'{}');return {size:[3,5,10].includes(p.size)?p.size:5,style:['mixed','short','new'].includes(p.style)?p.style:'mixed'}}catch{return {size:5,style:'mixed'}}}
+function isShortQuestion(q:ChoiceQuestion){return Array.from((q.passage??'')+q.question+q.options.join('')).length<=180}
+function createStudyPool(attempts:Attempt[],plan:StudyPlan,review=false,category?:CategoryId){
+  const latest=latestAttempts(attempts)
+  const choices=QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice'&&(!category||q.category===category)&&(!review||latest.get(q.id)?.correct===false)&&(review||plan.style!=='short'||isShortQuestion(q))&&(review||plan.style!=='new'||!latest.has(q.id)))
+  const tiers=[shuffle(choices.filter(q=>!latest.has(q.id))),shuffle(choices.filter(q=>latest.get(q.id)?.correct===false)),shuffle(choices.filter(q=>latest.get(q.id)?.correct===true))]
+  const selected:ChoiceQuestion[]=[],usedPassages=new Set<string>(),usedCategories=new Set<CategoryId>()
+  for(const tier of tiers){const remaining=[...tier];while(selected.length<plan.size&&remaining.length){let i=remaining.findIndex(q=>!usedCategories.has(q.category)&&(!q.passage||!usedPassages.has(q.passage)));if(i<0)i=remaining.findIndex(q=>!q.passage||!usedPassages.has(q.passage));if(i<0)break;const q=remaining.splice(i,1)[0];selected.push(q);usedCategories.add(q.category);if(q.passage)usedPassages.add(q.passage)}}
+  if(selected.length<plan.size)selected.push(...tiers.flat().filter(q=>!selected.some(x=>x.id===q.id)).slice(0,plan.size-selected.length))
+  return selected
+}
+function StudyPicker({plan,onChange,showStyle=true}:{plan:StudyPlan;onChange:(p:StudyPlan)=>void;showStyle?:boolean}){
+  return <div className="study-picker"><div className="study-picker-label">今回の問題数</div><div className="study-segment" role="group" aria-label="問題数">{([3,5,10] as StudySize[]).map(n=><button key={n} aria-pressed={plan.size===n} onClick={()=>onChange({...plan,size:n})} className={plan.size===n?'selected':''}><strong>{n}問</strong><small>{n===3?'すきま時間':n===5?'いつもの':'じっくり'}</small></button>)}</div>{showStyle&&<><div className="study-picker-label">出題スタイル</div><div className="study-segment styles" role="group" aria-label="出題スタイル">{([{id:'mixed',label:'おまかせ'},{id:'short',label:'短文中心'},{id:'new',label:'未回答のみ'}] as {id:StudyStyle;label:string}[]).map(t=><button key={t.id} aria-pressed={plan.style===t.id} className={plan.style===t.id?'selected':''} onClick={()=>onChange({...plan,style:t.id})}>{t.label}</button>)}</div></>}</div>
+}
+function RoundProgress({answers,total}:{answers:boolean[];total:number}){return <div className="round-progress" aria-label={`回答 ${answers.length}/${total}問、正解 ${answers.filter(Boolean).length}問`}>{Array.from({length:total},(_,i)=><span key={i} className={i>=answers.length?'pending':answers[i]?'right':'wrong'} aria-hidden="true">{i>=answers.length?'·':answers[i]?'✓':'×'}</span>)}</div>}
+function SessionSummary({questions,answers}:{questions:ChoiceQuestion[];answers:boolean[]}){
+  const score=answers.filter(Boolean).length
+  let best=0,run=0;for(const x of answers){run=x?run+1:0;best=Math.max(best,run)}
+  return <div className={'round-summary '+(score===answers.length&&score>0?'perfect':'')}><span className="round-summary-label">{score===answers.length&&score>0?'全問正解！':'今回の学習結果'}</span><div className="round-score">{score}<small> / {answers.length} 問正解</small></div><RoundProgress answers={answers} total={answers.length}/><p>最高 {best} 連続正解 · {new Set(questions.slice(0,answers.length).map(q=>q.category)).size} 分野を練習</p></div>
+}
 function todayCount(attempts: Attempt[]): number {
   const today = new Date().toDateString()
   return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
@@ -109,6 +132,8 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [feedback,setFeedback]=useState(loadFeedback)
+  const [studyPlan,setStudyPlan]=useState(loadStudyPlan)
+  const changeStudyPlan=(p:StudyPlan)=>{setStudyPlan(p);try{localStorage.setItem('bunshouken-trainer:study-plan:v1',JSON.stringify(p))}catch{/* session only */}}
   const [editing,setEditing]=useState(false)
   const [readingAid,setReadingAid]=useState(loadReadingAid)
   const [mockReadingAid,setMockReadingAid]=useState(false)
@@ -188,14 +213,14 @@ export default function App() {
       </nav>
       <main className="main" id="main-content">
         {tab === 'home' && (
-          <HomeView stats={stats} attempts={attempts} go={go} />
+          <HomeView stats={stats} attempts={attempts} go={go} plan={studyPlan} onPlan={changeStudyPlan}/>
         )}
         {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
         {tab === 'mock' && <MockView go={go} onRecord={recordAttempt} />}
-        {tab === 'quiz' && <QuizView key="quiz" attempts={attempts} onRecord={recordAttempt} go={go} />}
-        {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} />}
+        {tab === 'quiz' && <QuizView key="quiz" attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
+        {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
         {tab === 'lessons' && <LessonsView go={go} />}
-        {tab === 'practice' && <PracticeView onRecord={recordAttempt} />}
+        {tab === 'practice' && <PracticeView onRecord={recordAttempt} attempts={attempts} plan={studyPlan} onPlan={changeStudyPlan}/>}
         {tab === 'writing' && <WritingView onRecord={recordAttempt} />}
         {tab === 'history' && (
           <HistoryView
@@ -235,15 +260,17 @@ export default function App() {
 function HomeView({
   stats,
   attempts,
-  go,
+  go,plan,onPlan,
 }: {
+  plan:StudyPlan
+  onPlan:(p:StudyPlan)=>void
   stats: { total: number; correct: number; rate: number; streak: number; today: number; covered: number }
   attempts: Attempt[]
   go: (tab: Tab) => void
 }) {
   return (
     <section>
-      <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の5問から。</h2><p>短い演習で文章力を磨こう。</p><button className="btn hero-cta" onClick={() => go('quiz')}>5問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
       <div className="quick-launch">
         {([{id:'review',title:'誤答復習',desc:'苦手をもう一度'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
       </div>
@@ -447,50 +474,19 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
 
 // ================= 一問一答 =================
 
-function QuizView({ onRecord, go, attempts, review=false }: { onRecord: (a: Attempt) => Promise<void>; go: (tab: Tab) => void; attempts: Attempt[]; review?:boolean }) {
-  const fresh = () => {
-    const latest=latestAttempts(attempts)
-    const choices=QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice')
-    const missed=shuffle(choices.filter(q=>latest.get(q.id)?.correct===false))
-    const unseen=shuffle(choices.filter(q=>!latest.has(q.id)))
-    const known=shuffle(choices.filter(q=>latest.get(q.id)?.correct===true))
-    // Each priority tier is kept intact; avoid repeated passages and favour variety.
-    const selected: ChoiceQuestion[]=[]
-    const usedPassages=new Set<string>()
-    const usedCategories=new Set<CategoryId>()
-    for(const tier of review?[missed]:[unseen,missed,known]){
-      const remaining=[...tier]
-      while(selected.length<5&&remaining.length){
-        let i=remaining.findIndex(q=>!usedCategories.has(q.category)&&(!q.passage||!usedPassages.has(q.passage)))
-        if(i<0)i=remaining.findIndex(q=>!q.passage||!usedPassages.has(q.passage))
-        if(i<0)break
-        const q=remaining.splice(i,1)[0]
-        selected.push(q);usedCategories.add(q.category);if(q.passage)usedPassages.add(q.passage)
-      }
-    }
-    const all=review?missed:[...unseen,...missed,...known]
-    if(selected.length<5)selected.push(...all.filter(q=>!selected.some(x=>x.id===q.id)).slice(0,5-selected.length))
-    return selected
-  }
+function QuizView({onRecord,go,attempts,review=false,plan}:{onRecord:(a:Attempt)=>Promise<void>;go:(tab:Tab)=>void;attempts:Attempt[];review?:boolean;plan:StudyPlan}){
+  const fresh=()=>createStudyPool(attempts,plan,review)
   const [pool,setPool]=useState(fresh)
   const [index,setIndex]=useState(0)
   const [answers,setAnswers]=useState<boolean[]>([])
+  const [ended,setEnded]=useState(false)
   const current=pool[index]
   const score=answers.filter(Boolean).length
-  let combo=0
-  for(let i=answers.length-1;i>=0&&answers[i];i--) combo++
-  const title=review?'誤答リベンジ':'5問チャレンジ'
-  const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);window.scrollTo({top:0,behavior:'auto'})}
-  if (!current) return <section className="finish-panel"><span className="eyebrow">SESSION COMPLETE</span><h2>{pool.length===0?'復習対象はありません':title+'完了！'}</h2>
-    {pool.length>0&&<><p className="big-score">{score} / {pool.length} 問正解</p><p>{review?`${score}問で再正解しました。残りは後で再挑戦できます。`:'ここで学習を終えても、解説を振り返っても大丈夫です。'}</p></>}
-    {pool.length>0&&<AnswerReview questions={pool} answers={answers}/>}
-    <button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう5問に挑戦'}</button>}</section>
-  return <section><div className="session-strip"><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div>
-    <progress max={pool.length} value={answers.length} aria-label="演習の進捗" />
-    <div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div>
-    <FeedbackControls compact/>
-    <ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/>
-    <div className="quiz-actions"><button className="btn" onClick={()=>go('home')}>ここで終える</button></div></section>
+  let combo=0;for(let i=answers.length-1;i>=0&&answers[i];i--)combo++
+  const title=review?'誤答リベンジ':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':plan.size+'問チャレンジ'
+  const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
+  if(!current||ended)return <section className="finish-panel"><span className="eyebrow">今回の学習</span><h2>{pool.length===0?(review?'復習対象はありません':'条件に合う未回答問題はありません'):ended?'ここまでお疲れさま':title+'完了！'}</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<p>{pool.length===0?'ホームで出題条件を変更できます。':'続けても、今日はここで終えても大丈夫です。'}</p><button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう'+plan.size+'問'}</button>}</section>
+  return <section><div className="session-strip"><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div><FeedbackControls compact/><ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/><div className="quiz-actions"><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></div></section>
 }
 
 const LESSONS = [
@@ -546,70 +542,17 @@ function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promis
 
 // ================= カテゴリ演習 =================
 
-function PracticeView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) {
-  const [category, setCategory] = useState<CategoryId | null>(null)
-  const [index, setIndex] = useState(0)
-  const [sessionAnswers,setSessionAnswers]=useState<boolean[]>([])
-  const sessionCorrect=sessionAnswers.filter(Boolean).length
-
-  const pool = useMemo(
-    () => (category ? choiceQuestionsByCategory(category) : []),
-    [category],
-  )
-
-  const pick = (cat: CategoryId) => {
-    setCategory(cat)
-    setIndex(0)
-    setSessionAnswers([])
-  }
-
-  if (!category) {
-    return (
-      <section>
-        <h2>カテゴリ演習</h2>
-        <p>カテゴリを選んで、選択式問題を順番に解いていきます。</p>
-        <div className="category-grid">
-          {CATEGORIES.filter((c) => choiceQuestionsByCategory(c.id).length > 0).map((c) => (
-            <button key={c.id} className="btn category-btn" onClick={() => pick(c.id)}>
-              {c.label}（{choiceQuestionsByCategory(c.id).length}問）
-              <span className="category-desc">{c.description}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-    )
-  }
-
-  const q = pool[index]
-  const finished = index >= pool.length
-  if (finished) {
-    return (
-      <section>
-        <h2>{categoryLabel(category)}の演習が完了しました</h2>
-        <p className="big-score">
-          正解 {sessionCorrect} / {pool.length}問
-        </p>
-        <AnswerReview questions={pool} answers={sessionAnswers}/>
-        <button className="btn primary" onClick={() => setCategory(null)}>
-          カテゴリを選び直す
-        </button>
-      </section>
-    )
-  }
-
-  return (
-    <section>
-      <h2>カテゴリ演習：{categoryLabel(category)}</h2>
-      <p>
-        第{index + 1}問 / 全{pool.length}問
-      </p>
-      <FeedbackControls compact/>
-      <ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setSessionAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/>
-      <button className="btn" onClick={() => setCategory(null)}>
-        カテゴリを選び直す
-      </button>
-    </section>
-  )
+function PracticeView({onRecord,attempts,plan,onPlan}:{onRecord:(a:Attempt)=>Promise<void>;attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void}){
+  const [category,setCategory]=useState<CategoryId|null>(null)
+  const [pool,setPool]=useState<ChoiceQuestion[]>([])
+  const [index,setIndex]=useState(0)
+  const [answers,setAnswers]=useState<boolean[]>([])
+  const [ended,setEnded]=useState(false)
+  const pick=(cat:CategoryId)=>{setCategory(cat);setPool(createStudyPool(attempts,{...plan,style:'mixed'},false,cat));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
+  if(!category)return <section><h2>分野別演習</h2><p>好きな分野を選んで短いセットから。</p><StudyPicker plan={plan} onChange={onPlan} showStyle={false}/><div className="category-grid">{CATEGORIES.filter(c=>choiceQuestionsByCategory(c.id).length>0).map(c=>{const all=choiceQuestionsByCategory(c.id),latest=latestAttempts(attempts),done=all.filter(q=>latest.has(q.id)).length;return <button key={c.id} className="btn category-btn" onClick={()=>pick(c.id)}><strong>{c.label}</strong><span className="category-desc">未回答 {all.length-done} / 全{all.length}問</span><progress max={all.length} value={done} aria-label={c.label+'の回答済み数'}/></button>})}</div></section>
+  const q=pool[index]
+  if(!q||ended)return <section className="finish-panel"><h2>{categoryLabel(category)}の学習結果</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<button className="btn primary" onClick={()=>setCategory(null)}>分野を選び直す</button><button className="btn" onClick={()=>pick(category)}>同じ分野でもう{plan.size}問</button></section>
+  return <section><div className="session-strip"><div className="session-head"><h2>{categoryLabel(category)}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/></div><FeedbackControls compact/><ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></section>
 }
 
 // ================= 読解・記述 =================
