@@ -1,7 +1,7 @@
 // 問題データの検証スクリプト
 // src/data/questions.ts を読み込み、以下を確認する：
-// - 問題数がちょうど139問
-// - id が q001〜q139 で重複なし
+// - 問題数がちょうど200問
+// - id が q001〜q200 で重複なし
 // - 選択式は選択肢が4つで、正解インデックスが 0〜3 の範囲内
 // - 自由記述は参考解答・自己採点基準・ChatGPTプロンプトを持つ
 // - カテゴリ別件数が仕様通り
@@ -35,16 +35,16 @@ for (let i = 0; i + 2 < blocks.length; i += 3) {
   questions.push({ kind, id, cat, diff, options: options.length, answer, hasRef, hasRubric, hasPrompt, body })
 }
 
-check(questions.length === 139, `問題数が139問ではありません: ${questions.length}問`)
+check(questions.length === 200, `問題数が200問ではありません: ${questions.length}問`)
 
 const ids = questions.map((q) => q.id)
 check(new Set(ids).size === ids.length, 'id に重複があります')
 check(
   ids.every((id, i) => id === `q${String(i + 1).padStart(3, '0')}`),
-  'id が q001〜q139 の連番になっていません',
+  'id が q001〜q200 の連番になっていません',
 )
 
-const expected = {"vocab":27,"grammar":22,"reading":31,"data":15,"summary":15,"letter":17,"essay":12}
+const expected = {"vocab":35,"grammar":32,"reading":46,"data":24,"summary":23,"letter":25,"essay":15}
 for (const [cat, n] of Object.entries(expected)) {
   const count = questions.filter((q) => q.cat === cat).length
   check(count === n, `カテゴリ ${cat} の問題数が ${n} 問ではありません: ${count}問`)
