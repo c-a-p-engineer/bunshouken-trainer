@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { playFeedback, loadFeedback, saveFeedback, type FeedbackOptions } from './lib/feedback'
 import {
   CATEGORIES,
   GRADES,
@@ -23,11 +24,12 @@ import {
   type Attempt,
 } from './lib/store'
 
-type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review'
+type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review' | 'mock'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'ホーム' },
   { id: 'diagnostic', label: '実力診断' },
+  { id: 'mock', label: 'ミニ模試' },
   { id: 'lessons', label: '攻略ノート' },
   { id: 'quiz', label: '一問一答' },
   { id: 'practice', label: 'カテゴリ演習' },
@@ -61,8 +63,20 @@ function todayCount(attempts: Attempt[]): number {
   return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
 }
 
+const FeedbackContext=createContext<{options:FeedbackOptions;change:(next:FeedbackOptions)=>void}>({options:{auto:true,sound:true,haptic:true},change:()=>{}})
+function FeedbackControls({compact=false}:{compact?:boolean}) {
+  const {options,change}=useContext(FeedbackContext)
+  return <div className={compact?'feedback-controls compact':'feedback-controls'}>
+    <label><input type="checkbox" checked={options.auto} onChange={e=>change({...options,auto:e.target.checked})}/>正解時に自動で次問</label>
+    <label><input type="checkbox" checked={options.sound} onChange={e=>change({...options,sound:e.target.checked})}/>効果音</label>
+    <label><input type="checkbox" checked={options.haptic} onChange={e=>change({...options,haptic:e.target.checked})}/>振動</label>
+    {!compact&&<p className="skill-note">音は回答操作の直後に再生します。振動は対応機器のみ（iPhoneのSafariは非対応）。自動送りをオフにすれば、毎問の解説をゆっくり読めます。</p>}
+  </div>
+}
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
+  const [feedback,setFeedback]=useState(loadFeedback)
+  const changeFeedback=(next:FeedbackOptions)=>{setFeedback(next);saveFeedback(next)}
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [grade, setGrade] = useState<string>('2級')
 
@@ -91,6 +105,7 @@ export default function App() {
   }
 
   return (
+    <FeedbackContext.Provider value={{options:feedback,change:changeFeedback}}>
     <div className="app">
       <header className="header">
         <h1>文章検トレーナー</h1>
@@ -127,6 +142,7 @@ export default function App() {
           <HomeView stats={stats} attempts={attempts} go={go} />
         )}
         {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
+        {tab === 'mock' && <MockView go={go} onRecord={recordAttempt} />}
         {tab === 'quiz' && <QuizView key="quiz" attempts={attempts} onRecord={recordAttempt} go={go} />}
         {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} />}
         {tab === 'lessons' && <LessonsView go={go} />}
@@ -159,6 +175,7 @@ export default function App() {
         <p>学習データはお使いの端末内にのみ保存され、外部へ送信されることはありません。</p>
       </footer>
     </div>
+    </FeedbackContext.Provider>
   )
 }
 
@@ -218,7 +235,8 @@ function HomeView({
         <button className="btn primary" onClick={() => go('diagnostic')}>実力診断をはじめる（10問）</button>
         <button className="btn" onClick={() => go('quiz')}>一問一答をはじめる</button>
         <button className="btn" onClick={() => go('practice')}>カテゴリ演習をはじめる</button>
-        <button className="btn" onClick={() => go('writing')}>読解・記述演習をはじめる</button>
+        <button className="btn" onClick={() => go('writing')}>記述は別に練習する</button>
+        <button className="btn" onClick={() => go('mock')}>ミニ模擬試験（選択式12問）</button>
       </div>
 
       <SkillMap attempts={attempts} go={go} />
@@ -248,58 +266,48 @@ function SkillMap({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}) {
 
 // ================= 選択式問題の共通コンポーネント =================
 
-function ChoiceCard({
-  q,
-  onAnswer,
-}: {
-  q: ChoiceQuestion
-  onAnswer: (correct: boolean) => void
-}) {
-  const [selected, setSelected] = useState<number | null>(null)
-  const [order] = useState(() => shuffle([0,1,2,3]))
-  const lock = useRef(false)
-  const answered = selected !== null
-
-  const choose = (i: number) => {
-    if (lock.current) return
-    lock.current = true
-    setSelected(i)
-    onAnswer(i === q.answer)
+function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:ChoiceQuestion;onAnswer:(correct:boolean)=>Promise<void>;onNext:()=>void;nextLabel?:string}) {
+  const {options}=useContext(FeedbackContext)
+  const [selected,setSelected]=useState<number|null>(null)
+  const [order]=useState(()=>shuffle([0,1,2,3]))
+  const [status,setStatus]=useState<'idle'|'saving'|'saved'|'error'>('idle')
+  const [paused,setPaused]=useState(false)
+  const lock=useRef(false)
+  const advanced=useRef(false)
+  const nextRef=useRef(onNext)
+  nextRef.current=onNext
+  const answered=selected!==null
+  const correct=selected===q.answer
+  const advance=()=>{if(advanced.current)return;advanced.current=true;nextRef.current()}
+  useEffect(()=>{
+    if(!correct||!options.auto||paused||status!=='saved')return
+    const timer=window.setTimeout(()=>{if(!advanced.current){advanced.current=true;nextRef.current()}},650)
+    return ()=>window.clearTimeout(timer)
+  },[correct,options.auto,paused,status])
+  const choose=(i:number)=>{
+    if(lock.current)return
+    lock.current=true;setSelected(i);setStatus('saving')
+    playFeedback(i===q.answer,options)
+    void onAnswer(i===q.answer).then(()=>setStatus('saved')).catch(()=>setStatus('error'))
   }
+  const auto=correct&&options.auto&&!paused&&status==='saved'
+  return <article className={'question-card '+(answered?(correct?'answered-right':'answered-wrong'):'')}>
+    {q.passage&&<div className="passage">{q.passage}</div>}
+    <p className="question-text">{q.question}</p>
+    <div className="options">{order.map((i,position)=>{
+      const opt=q.options[i]
+      const cls='option'+(answered?(i===q.answer?' correct':i===selected?' wrong':' dim'):'')
+      return <button key={i} className={cls} onClick={()=>choose(i)} disabled={answered} aria-label={answered&&i===q.answer?'正解：'+opt:answered&&i===selected?'選んだ不正解：'+opt:opt}><span className="option-key">{answered&&i===q.answer?'✓':answered&&i===selected?'×':String.fromCharCode(65+position)}</span><span>{opt}</span></button>
+    })}</div>
+    {answered&&<><div role="status" className={correct?'result ok answer-feedback':'result ng answer-feedback'}><span className="feedback-mark" aria-hidden="true">{correct?'✓':'×'}</span><div><strong>{correct?'正解！':'不正解'}</strong><div>{correct?(auto?'次の問題へ進みます':'解説を確認できます'):'正解：'+q.options[q.answer]}</div></div></div>
+    {status==='error'&&<p className="result ng">履歴を保存できませんでした。必要なら後で再挑戦してください。</p>}
+    {(!correct||!options.auto||paused||status==='error')&&<div className="explanation"><h4>解説</h4><p>{q.explanation}</p></div>}
+    <div className="answer-actions">{auto&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={status==='saving'} onClick={advance}>{nextLabel}</button></div></>}
+  </article>
+}
 
-  return (
-    <article className="question-card">
-      {q.passage && <div className="passage">{q.passage}</div>}
-      <p className="question-text">{q.question}</p>
-      <div className="options">
-        {order.map((i, position) => {
-          const opt = q.options[i]
-          let cls = 'option'
-          if (answered) {
-            if (i === q.answer) cls += ' correct'
-            else if (i === selected) cls += ' wrong'
-            else cls += ' dim'
-          }
-          return (
-            <button key={i} className={cls} onClick={() => choose(i)} disabled={answered} aria-label={answered && i === q.answer ? '正解：'+opt : answered && i === selected ? '選んだ不正解：'+opt : opt}>
-              <span className="option-key">{String.fromCharCode(65 + position)}</span><span>{opt}</span>
-            </button>
-          )
-        })}
-      </div>
-      {answered && (
-        <div role="status" className={selected === q.answer ? 'result ok reward' : 'result ng'}>
-          {selected === q.answer ? '✓ 正解！ 理由も確認しよう。' : '不正解です。正解は「' + q.options[q.answer] + '」です。'}
-        </div>
-      )}
-      {answered && (
-        <div className="explanation">
-          <h4>解説</h4>
-          <p>{q.explanation}</p>
-        </div>
-      )}
-    </article>
-  )
+function AnswerReview({questions,answers}:{questions:ChoiceQuestion[];answers:boolean[]}) {
+  return <details className="answer-review"><summary>全問の解説を振り返る（{answers.length}問）</summary>{questions.slice(0,answers.length).map((q,i)=><article className="review-detail" key={q.id}><strong>{answers[i]?'✓ 正解':'× 不正解'} · {categoryLabel(q.category)}</strong>{q.passage&&<p className="passage">{q.passage}</p>}<p>{q.question}</p><p>正解：{q.options[q.answer]}</p><p>{q.explanation}</p></article>)}</details>
 }
 
 // ================= 実力診断 =================
@@ -313,13 +321,14 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
 
   const handleAnswer = async (correct: boolean) => {
     const q = questions[index]
-    await onRecord({ questionId: q.id, correct, answeredAt: Date.now() })
     setAnswers((prev) => [...prev, correct])
+    await onRecord({ questionId: q.id, correct, answeredAt: Date.now() })
   }
 
   const next = () => {
     if (index + 1 < questions.length) setIndex(index + 1)
     else setDone(true)
+    window.scrollTo({top:0,behavior:'auto'})
   }
 
   if (finished) {
@@ -346,6 +355,7 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
             ? '練習の目安（70%）をクリアしました！ 本番の合否を示すものではありません。'
             : '練習の目安（70%）には届きませんでした。弱点を復習しましょう。'}
         </p>
+        <AnswerReview questions={questions} answers={answers}/>
         <h3>カテゴリ別結果</h3>
         <ul className="category-list">
           {perCategory.map(({ cat, total, correct }) => (
@@ -375,12 +385,8 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
       <p>
         第{index + 1}問 / 全{questions.length}問 — {categoryLabel(q.category)}
       </p>
-      <ChoiceCard key={q.id} q={q} onAnswer={handleAnswer} />
-      {answers.length > index && (
-        <button className="btn primary" onClick={next}>
-          {index + 1 < questions.length ? '次の問題へ' : '結果を見る'}
-        </button>
-      )}
+      <FeedbackControls compact/>
+      <ChoiceCard key={q.id} q={q} onAnswer={handleAnswer} onNext={next} nextLabel={index+1<questions.length?'次の問題へ →':'結果を見る'}/>
     </section>
   )
 }
@@ -399,25 +405,22 @@ function QuizView({ onRecord, go, attempts, review=false }: { onRecord: (a: Atte
   const [pool,setPool]=useState(fresh)
   const [index,setIndex]=useState(0)
   const [answers,setAnswers]=useState<boolean[]>([])
-  const [saving,setSaving]=useState(false)
-  const [saveError,setSaveError]=useState(false)
   const current=pool[index]
   const score=answers.filter(Boolean).length
   let combo=0
   for(let i=answers.length-1;i>=0&&answers[i];i--) combo++
   const title=review?'誤答リベンジ':'5問チャレンジ'
-  const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);setSaveError(false);window.scrollTo({top:0,behavior:'auto'})}
+  const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);window.scrollTo({top:0,behavior:'auto'})}
   if (!current) return <section className="finish-panel"><span className="eyebrow">SESSION COMPLETE</span><h2>{pool.length===0?'復習対象はありません':title+'完了！'}</h2>
-    {pool.length>0&&<><p className="big-score">{score} / {pool.length} 問正解</p><p>{review?`${score}問で再正解しました。残りは後で再挑戦できます。`:'解説まで確認できたら、今回の学習は終了です。'}</p></>}
-    {saveError&&<p className="result ng">一部の履歴を端末に保存できませんでした。</p>}
+    {pool.length>0&&<><p className="big-score">{score} / {pool.length} 問正解</p><p>{review?`${score}問で再正解しました。残りは後で再挑戦できます。`:'ここで学習を終えても、解説を振り返っても大丈夫です。'}</p></>}
+    {pool.length>0&&<AnswerReview questions={pool} answers={answers}/>}
     <button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう5問に挑戦'}</button>}</section>
-  const answered=answers.length>index
   return <section><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div>
     <progress max={pool.length} value={answers.length} aria-label="演習の進捗" />
     <div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}問連続正解！</strong>}</div>
-    <ChoiceCard key={current.id} q={current} onAnswer={correct=>{if(!answered){setAnswers(prev=>[...prev,correct]);setSaving(true);void onRecord({questionId:current.id,correct,answeredAt:Date.now()}).catch(()=>setSaveError(true)).finally(()=>setSaving(false))}}}/>
-    {saveError&&<p className="result ng">一部の履歴を端末に保存できませんでした。</p>}
-    <div className="quiz-actions">{answered&&<button className="btn primary" disabled={saving} onClick={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}}>{index+1===pool.length?'結果を見る':'次の問題へ →'}</button>}<button className="btn" onClick={()=>go('home')}>ここで終える</button></div></section>
+    <FeedbackControls compact/>
+    <ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/>
+    <div className="quiz-actions"><button className="btn" onClick={()=>go('home')}>ここで終える</button></div></section>
 }
 
 const LESSONS = [
@@ -433,13 +436,47 @@ function LessonsView({ go }: { go: (tab: Tab) => void }) {
   return <section><span className="eyebrow">STRATEGY GUIDE</span><h2>7つの攻略ノート</h2><p>解き方を確認してから練習へ。必要な分野だけ読み返せます。</p><div className="lesson-grid">{LESSONS.map(([name, strategy, example], i) => <article className="lesson-card" key={name}><span className="eyebrow">SKILL {String(i+1).padStart(2,'0')}</span><h3>{name}</h3><p>{strategy}</p><div className="lesson-example"><strong>例：</strong>{example}</div><button className="btn" onClick={() => go(i >= 4 ? 'writing' : 'practice')}>演習へ →</button></article>)}</div><p><a href="https://www.kanken.or.jp/bunshouken/materials/degree.html" target="_blank" rel="noreferrer">公式の審査基準</a>を参考にした非公式の学習ガイドです。</p></section>
 }
 
+// Short, untimed optional mock. This is not the official test or official scoring.
+function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promise<void>}) {
+  const [pool,setPool]=useState<ChoiceQuestion[]>([])
+  const [answers,setAnswers]=useState<Record<string,number>>({})
+  const [index,setIndex]=useState(0)
+  const [done,setDone]=useState(false)
+  const [saving,setSaving]=useState(false)
+  const [saveError,setSaveError]=useState(false)
+  const [timed,setTimed]=useState(false)
+  const [deadline,setDeadline]=useState(0)
+  const [remaining,setRemaining]=useState(900)
+  const submitLock=useRef(false)
+  const submit=async()=>{
+    if(submitLock.current)return
+    submitLock.current=true;setSaving(true);setDone(true)
+    for(const q of pool){if(answers[q.id]===undefined)continue;try{await onRecord({questionId:q.id,correct:answers[q.id]===q.answer,answeredAt:Date.now()})}catch{setSaveError(true)}}
+    setSaving(false);window.scrollTo({top:0,behavior:'auto'})
+  }
+  const submitRef=useRef(submit);submitRef.current=submit
+  useEffect(()=>{
+    if(!timed||!deadline||done)return
+    const tick=()=>{const n=Math.max(0,Math.ceil((deadline-Date.now())/1000));setRemaining(n);if(n===0)void submitRef.current()}
+    tick();const t=window.setInterval(tick,250);return()=>window.clearInterval(t)
+  },[timed,deadline,done])
+  const start=()=>{
+    const cats:CategoryId[]=['vocab','grammar','reading','data','summary','letter']
+    setPool(shuffle(cats.flatMap(cat=>shuffle(choiceQuestionsByCategory(cat)).slice(0,2))));setAnswers({});setIndex(0);setDone(false);setSaveError(false);submitLock.current=false;setRemaining(900);setDeadline(timed?Date.now()+900000:0)
+  }
+  if(!pool.length)return <section><h2>ミニ模擬試験</h2><p>6分野から各2問、合計12問。回答中は正解・解説・音・振動を表示せず、提出後に振り返ります。公式の模試・合格判定ではありません。記述は別メニューで練習できます。</p><label className="mock-timing"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)}/>15分の制限時間を使う（任意）</label><button className="btn primary" onClick={start}>ミニ模試を開始</button><button className="btn" onClick={()=>go('writing')}>記述練習へ</button></section>
+  if(done){const correct=pool.filter(q=>answers[q.id]===q.answer).length;return <section><h2>ミニ模試の結果</h2><p className="big-score">{correct} / {pool.length}問正解</p><p>未回答 {pool.filter(q=>answers[q.id]===undefined).length}問。公式得点には換算していません。</p>{saving&&<p>履歴を保存中</p>}{saveError&&<p className="result ng">一部の履歴を保存できませんでした。</p>}<AnswerReview questions={pool} answers={pool.map(q=>answers[q.id]===q.answer)}/><button className="btn primary" disabled={saving} onClick={()=>go('home')}>学習を終える</button><button className="btn" disabled={saving} onClick={()=>setPool([])}>もう一度模試へ</button></section>}
+  const q=pool[index]
+  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p>{categoryLabel(q.category)}</p>{q.passage&&<div className="passage">{q.passage}</div>}<p className="question-text">{q.question}</p><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
+}
+
 // ================= カテゴリ演習 =================
 
 function PracticeView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) {
   const [category, setCategory] = useState<CategoryId | null>(null)
   const [index, setIndex] = useState(0)
-  const [answered, setAnswered] = useState(false)
-  const [sessionCorrect, setSessionCorrect] = useState(0)
+  const [sessionAnswers,setSessionAnswers]=useState<boolean[]>([])
+  const sessionCorrect=sessionAnswers.filter(Boolean).length
 
   const pool = useMemo(
     () => (category ? choiceQuestionsByCategory(category) : []),
@@ -449,8 +486,7 @@ function PracticeView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> })
   const pick = (cat: CategoryId) => {
     setCategory(cat)
     setIndex(0)
-    setAnswered(false)
-    setSessionCorrect(0)
+    setSessionAnswers([])
   }
 
   if (!category) {
@@ -479,6 +515,7 @@ function PracticeView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> })
         <p className="big-score">
           正解 {sessionCorrect} / {pool.length}問
         </p>
+        <AnswerReview questions={pool} answers={sessionAnswers}/>
         <button className="btn primary" onClick={() => setCategory(null)}>
           カテゴリを選び直す
         </button>
@@ -492,28 +529,8 @@ function PracticeView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> })
       <p>
         第{index + 1}問 / 全{pool.length}問
       </p>
-      <ChoiceCard
-        key={q.id}
-        q={q}
-        onAnswer={async (correct) => {
-          if (!answered) {
-            setAnswered(true)
-            if (correct) setSessionCorrect((n) => n + 1)
-            await onRecord({ questionId: q.id, correct, answeredAt: Date.now() })
-          }
-        }}
-      />
-      {answered && (
-        <button
-          className="btn primary"
-          onClick={() => {
-            setIndex(index + 1)
-            setAnswered(false)
-          }}
-        >
-          {index + 1 < pool.length ? '次の問題へ' : '結果を見る'}
-        </button>
-      )}
+      <FeedbackControls compact/>
+      <ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setSessionAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/>
       <button className="btn" onClick={() => setCategory(null)}>
         カテゴリを選び直す
       </button>
@@ -637,6 +654,7 @@ function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) 
   return (
     <section>
       <h2>読解・記述演習</h2>
+      <p className="skill-note">時間制限・自動送りなし。まずは一段落や箇条書きで構成を考え、余裕のあるときに全文を書きましょう。下書きは端末に保存されます。</p>
       <p>
         要約・通信文・論説文作成の記述問題です。参考解答と自己採点基準で振り返り、ChatGPTへの添削依頼用プロンプトをコピーできます。
         記述答案は外部に送信されません。
@@ -862,6 +880,8 @@ function SettingsView({
   return (
     <section>
       <h2>設定</h2>
+      <h3>回答時の演出・テンポ</h3>
+      <FeedbackControls/>
       <h3>受検級</h3>
       <p>現在、問題が収録されているのは2級のみです。他の級は準備中です。</p>
       <div className="grade-list">
