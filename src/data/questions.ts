@@ -2079,7 +2079,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     kind: 'choice', id: 'q212', grade: '2級', category: 'grammar', difficulty: 3,
-    question: '次の文の「ため」は何を表しているか。',
+    question: '次の文の「保存するために」は何を表しているか。',
     passage: '記録を保存するために、耐久性の高い用紙を選んだ。',
     options: ['原因', '対比', '例示', '目的'],
     answer: 3,
@@ -2087,7 +2087,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     kind: 'choice', id: 'q213', grade: '2級', category: 'grammar', difficulty: 3,
-    question: '次の文の「まで」の働きが他と異なる例はどれか。',
+    question: '「まで」が範囲の終点ではなく、意外な対象を含める働きをする例はどれか。',
     options: ['普段は静かな彼まで笑い出した。', '夕方まで待った。', '駅まで歩いた。', '三ページまで読んだ。'],
     answer: 0,
     explanation: '彼までは意外な対象を含める取り立て。ほかは時間・場所・範囲の終点。',
@@ -2285,7 +2285,7 @@ export const QUESTIONS: Question[] = [
   },
   {
     kind: 'choice', id: 'q238', grade: '2級', category: 'data', difficulty: 3,
-    question: '次の資料から、最も多くの重量を運べる組み合わせはどれか。条件：車両2台まで、予算3000円以内。',
+    question: '次の資料から、最も多くの重量を運べる組み合わせはどれか。条件：車両2台まで、予算3000円以内。同じ種類の車両を2台借りてもよい。',
     passage: '架空の車両貸出（料金／積載量）\nA：1300円／40kg\nB：1200円／30kg\nC：1700円／50kg',
     options: ['AとB', 'AとC', 'BとC', 'CとC'],
     answer: 1,
@@ -2418,7 +2418,7 @@ export const QUESTIONS: Question[] = [
     kind: 'choice', id: 'q255', grade: '2級', category: 'essay', difficulty: 3,
     question: '次の主張の範囲を根拠に合うように修正しなさい。',
     passage: '根拠：今回のアンケート回答者40人のうち32人が案内を分かりやすいと回答した。',
-    options: ['すべての来場者は案内が分かりやすいと考えている。', 'どの施設でも案内は必ず分かりやすい。', '今回の参加者については、案内が分かりやすいという回答が多数だった。', '案内を変更する必要は今後一切ない。'],
+    options: ['すべての来場者は案内が分かりやすいと考えている。', 'どの施設でも案内は必ず分かりやすい。', '今回のアンケート回答者では、案内が分かりやすいという回答が多数だった。', '案内を変更する必要は今後一切ない。'],
     answer: 2,
     explanation: '根拠は今回の回答者のみなので、対象を限定した結論にする。',
   },
