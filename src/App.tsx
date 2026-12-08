@@ -23,7 +23,7 @@ import {
   type Attempt,
 } from './lib/store'
 
-type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons'
+type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'ホーム' },
@@ -32,6 +32,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'quiz', label: '一問一答' },
   { id: 'practice', label: 'カテゴリ演習' },
   { id: 'writing', label: '読解・記述' },
+  { id: 'review', label: '誤答復習' },
   { id: 'history', label: '履歴・弱点' },
   { id: 'settings', label: '設定' },
 ]
@@ -45,6 +46,16 @@ function shuffle<T>(arr: T[]): T[] {
   return a
 }
 
+function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
+  const latest = new Map<string, Attempt>()
+  for (const a of attempts) if ((latest.get(a.questionId)?.answeredAt ?? -Infinity) <= a.answeredAt) latest.set(a.questionId, a)
+  return latest
+}
+const MOBILE_TABS: {id: Tab; icon: string; label: string}[] = [
+  {id:'home', icon:'⌂', label:'ホーム'}, {id:'quiz', icon:'▶', label:'5問'},
+  {id:'practice', icon:'▦', label:'分野'}, {id:'writing', icon:'✎', label:'記述'},
+  {id:'review', icon:'↺', label:'復習'}, {id:'history', icon:'▥', label:'記録'},
+]
 function todayCount(attempts: Attempt[]): number {
   const today = new Date().toDateString()
   return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
@@ -73,6 +84,7 @@ export default function App() {
     return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
+  const go = (next: Tab) => { setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
@@ -99,25 +111,31 @@ export default function App() {
             key={t.id}
             className={tab === t.id ? 'tab active' : 'tab'}
             aria-current={tab === t.id ? 'page' : undefined}
-            onClick={() => setTab(t.id)}
+            onClick={() => go(t.id)}
           >
             {t.label}
           </button>
         ))}
       </nav>
 
+      <nav className="mobile-dock" aria-label="スマートフォン用メニュー">
+        {MOBILE_TABS.map(t => <button key={t.id} className={tab===t.id?'dock-item active':'dock-item'} aria-current={tab===t.id?'page':undefined} onClick={()=>go(t.id)}><span aria-hidden="true">{t.icon}</span>{t.label}</button>)}
+      </nav>
+      <details className="mobile-more"><summary>その他の学習・設定</summary><div>{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} className="btn" onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');go(t.id)}}>{t.label}</button>)}</div></details>
       <main className="main">
         {tab === 'home' && (
-          <HomeView stats={stats} go={setTab} />
+          <HomeView stats={stats} attempts={attempts} go={go} />
         )}
         {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
-        {tab === 'quiz' && <QuizView onRecord={recordAttempt} go={setTab} />}
-        {tab === 'lessons' && <LessonsView go={setTab} />}
+        {tab === 'quiz' && <QuizView key="quiz" attempts={attempts} onRecord={recordAttempt} go={go} />}
+        {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} />}
+        {tab === 'lessons' && <LessonsView go={go} />}
         {tab === 'practice' && <PracticeView onRecord={recordAttempt} />}
         {tab === 'writing' && <WritingView onRecord={recordAttempt} />}
         {tab === 'history' && (
           <HistoryView
             attempts={attempts}
+            go={go}
             onClear={async () => {
               await clearAttempts()
               setAttempts([])
@@ -148,9 +166,11 @@ export default function App() {
 
 function HomeView({
   stats,
+  attempts,
   go,
 }: {
   stats: { total: number; correct: number; rate: number; streak: number; today: number; covered: number }
+  attempts: Attempt[]
   go: (tab: Tab) => void
 }) {
   return (
@@ -201,6 +221,7 @@ function HomeView({
         <button className="btn" onClick={() => go('writing')}>読解・記述演習をはじめる</button>
       </div>
 
+      <SkillMap attempts={attempts} go={go} />
       <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length}問に回答</span><progress max={QUESTIONS.length} value={stats.covered} aria-label="回答済みの問題数" /></div><button className="btn lesson-link" onClick={() => go('lessons')}>攻略ノートで解き方を学ぶ →</button><h3>収録問題（全{QUESTIONS.length}問・オリジナル）</h3>
       <ul className="category-list">
         {CATEGORIES.map((c) => (
@@ -213,6 +234,18 @@ function HomeView({
   )
 }
 
+function SkillMap({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}) {
+  const latest=latestAttempts(attempts)
+  const wrong=QUESTIONS.filter(q=>q.kind==='choice'&&latest.get(q.id)?.correct===false).length
+  const recovered=QUESTIONS.filter(q=>q.kind==='choice'&&latest.get(q.id)?.correct===true&&attempts.some(a=>a.questionId===q.id&&!a.correct)).length
+  return <section className="skill-map"><div className="session-head"><h3>スキルマップ</h3><span className="eyebrow">7 SKILLS</span></div>
+    <div className="review-banner"><div><strong>{wrong}問</strong> 復習対象 <small>再正解で克服した問題：{recovered}問</small></div><button className="btn primary" onClick={()=>go('review')}>復習する →</button></div>
+    <div className="skills-grid">{CATEGORIES.map(c=>{
+      const questions=questionsByCategory(c.id), completed=questions.filter(q=>latest.has(q.id)).length, correct=questions.filter(q=>latest.get(q.id)?.correct).length
+      return <article key={c.id} className="skill-tile"><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の直近正解・自己評価達成数'} /><small>演習済 {completed}問</small></article>
+    })}</div><p className="skill-note">直近の正答・自己評価に基づく進捗です。公式得点や合格可能性ではありません。</p></section>
+}
+
 // ================= 選択式問題の共通コンポーネント =================
 
 function ChoiceCard({
@@ -223,10 +256,13 @@ function ChoiceCard({
   onAnswer: (correct: boolean) => void
 }) {
   const [selected, setSelected] = useState<number | null>(null)
+  const [order] = useState(() => shuffle([0,1,2,3]))
+  const lock = useRef(false)
   const answered = selected !== null
 
   const choose = (i: number) => {
-    if (answered) return
+    if (lock.current) return
+    lock.current = true
     setSelected(i)
     onAnswer(i === q.answer)
   }
@@ -236,7 +272,8 @@ function ChoiceCard({
       {q.passage && <div className="passage">{q.passage}</div>}
       <p className="question-text">{q.question}</p>
       <div className="options">
-        {q.options.map((opt, i) => {
+        {order.map((i, position) => {
+          const opt = q.options[i]
           let cls = 'option'
           if (answered) {
             if (i === q.answer) cls += ' correct'
@@ -244,8 +281,8 @@ function ChoiceCard({
             else cls += ' dim'
           }
           return (
-            <button key={i} className={cls} onClick={() => choose(i)} disabled={answered}>
-              <span className="option-key">{String.fromCharCode(65 + i)}</span><span>{opt}</span>
+            <button key={i} className={cls} onClick={() => choose(i)} disabled={answered} aria-label={answered && i === q.answer ? '正解：'+opt : answered && i === selected ? '選んだ不正解：'+opt : opt}>
+              <span className="option-key">{String.fromCharCode(65 + position)}</span><span>{opt}</span>
             </button>
           )
         })}
@@ -306,8 +343,8 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
         </p>
         <p className={passed ? 'result ok' : 'result ng'}>
           {passed
-            ? '合格ライン（70%）をクリアしました！'
-            : '合格ライン（70%）には届きませんでした。弱点カテゴリから復習しましょう。'}
+            ? '練習の目安（70%）をクリアしました！ 本番の合否を示すものではありません。'
+            : '練習の目安（70%）には届きませんでした。弱点を復習しましょう。'}
         </p>
         <h3>カテゴリ別結果</h3>
         <ul className="category-list">
@@ -350,39 +387,37 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
 
 // ================= 一問一答 =================
 
-function QuizView({ onRecord, go }: { onRecord: (a: Attempt) => Promise<void>; go: (tab: Tab) => void }) {
-  const fresh = () => shuffle(QUESTIONS.filter((q): q is ChoiceQuestion => q.kind === 'choice')).slice(0, 5)
-  const [pool, setPool] = useState(fresh)
-  const [index, setIndex] = useState(0)
-  const [answers, setAnswers] = useState<boolean[]>([])
-  const current = pool[index]
-  const score = answers.filter(Boolean).length
-  if (!current) return (
-    <section className="finish-panel">
-      <span className="eyebrow">SESSION COMPLETE</span>
-      <h2>5問チャレンジ完了！</h2>
-      <p className="big-score">{score} / {pool.length} 問正解</p>
-      <p>間違えた問題も、解説で理解できれば前進です。</p>
-      <button className="btn primary" onClick={() => go('home')}>学習を終える</button>
-      <button className="btn" onClick={() => {setPool(fresh()); setIndex(0); setAnswers([])}}>もう5問に挑戦</button>
-    </section>
-  )
-  const answered = answers.length > index
-  return (
-    <section>
-      <div className="session-head"><h2>5問チャレンジ</h2><span className="session-count">{index + 1} / {pool.length}</span></div>
-      <progress max={pool.length} value={answers.length} aria-label="チャレンジの進捗" />
-      <p className="question-meta">{categoryLabel(current.category)} ／ 難易度：{'★'.repeat(current.difficulty)} ／ 正解 {score}問</p>
-      <ChoiceCard key={current.id} q={current} onAnswer={(correct) => {
-        if (!answered) {
-          setAnswers(prev => [...prev, correct])
-          void onRecord({ questionId: current.id, correct, answeredAt: Date.now() })
-        }
-      }} />
-      {answered && <button className="btn primary" onClick={() => setIndex(i => i + 1)}>{index + 1 === pool.length ? '結果を見る' : '次の問題へ →'}</button>}
-      <button className="btn" onClick={() => go('home')}>ここで終える</button>
-    </section>
-  )
+function QuizView({ onRecord, go, attempts, review=false }: { onRecord: (a: Attempt) => Promise<void>; go: (tab: Tab) => void; attempts: Attempt[]; review?:boolean }) {
+  const fresh = () => {
+    const latest=latestAttempts(attempts)
+    const choices=QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice')
+    const missed=shuffle(choices.filter(q=>latest.get(q.id)?.correct===false))
+    const unseen=shuffle(choices.filter(q=>!latest.has(q.id)))
+    const known=shuffle(choices.filter(q=>latest.get(q.id)?.correct===true))
+    return (review?missed:[...unseen,...missed,...known]).slice(0,5)
+  }
+  const [pool,setPool]=useState(fresh)
+  const [index,setIndex]=useState(0)
+  const [answers,setAnswers]=useState<boolean[]>([])
+  const [saving,setSaving]=useState(false)
+  const [saveError,setSaveError]=useState(false)
+  const current=pool[index]
+  const score=answers.filter(Boolean).length
+  let combo=0
+  for(let i=answers.length-1;i>=0&&answers[i];i--) combo++
+  const title=review?'誤答リベンジ':'5問チャレンジ'
+  const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);setSaveError(false);window.scrollTo({top:0,behavior:'auto'})}
+  if (!current) return <section className="finish-panel"><span className="eyebrow">SESSION COMPLETE</span><h2>{pool.length===0?'復習対象はありません':title+'完了！'}</h2>
+    {pool.length>0&&<><p className="big-score">{score} / {pool.length} 問正解</p><p>{review?`${score}問で再正解しました。残りは後で再挑戦できます。`:'解説まで確認できたら、今回の学習は終了です。'}</p></>}
+    {saveError&&<p className="result ng">一部の履歴を端末に保存できませんでした。</p>}
+    <button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう5問に挑戦'}</button>}</section>
+  const answered=answers.length>index
+  return <section><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div>
+    <progress max={pool.length} value={answers.length} aria-label="演習の進捗" />
+    <div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}問連続正解！</strong>}</div>
+    <ChoiceCard key={current.id} q={current} onAnswer={correct=>{if(!answered){setAnswers(prev=>[...prev,correct]);setSaving(true);void onRecord({questionId:current.id,correct,answeredAt:Date.now()}).catch(()=>setSaveError(true)).finally(()=>setSaving(false))}}}/>
+    {saveError&&<p className="result ng">一部の履歴を端末に保存できませんでした。</p>}
+    <div className="quiz-actions">{answered&&<button className="btn primary" disabled={saving} onClick={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}}>{index+1===pool.length?'結果を見る':'次の問題へ →'}</button>}<button className="btn" onClick={()=>go('home')}>ここで終える</button></div></section>
 }
 
 const LESSONS = [
@@ -495,7 +530,9 @@ function FreeCard({
   q: FreeQuestion
   onRecord: (a: Attempt) => Promise<void>
 }) {
-  const [text, setText] = useState('')
+  const draftKey='bunshouken-trainer:draft:'+q.id
+  const [text, setText] = useState(()=>{try{return localStorage.getItem(draftKey)??''}catch{return ''}})
+  const [draftSaved,setDraftSaved]=useState(true)
   const [checked, setChecked] = useState<boolean[]>(q.rubric.map(() => false))
   const [showAnswer, setShowAnswer] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -538,13 +575,15 @@ function FreeCard({
       <textarea
         className="free-text"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        readOnly={saved}
+        onChange={(e) => { const value=e.target.value;setText(value);try{localStorage.setItem(draftKey,value);setDraftSaved(true)}catch{setDraftSaved(false)} }}
         rows={8}
         placeholder="ここにあなたの答案を書いてください。外部には送信されません。"
         aria-label="答案入力欄"
       />
-      <p className="char-count">現在の文字数：{text.length}字</p>
+      <p className="char-count">現在の文字数：{Array.from(text.replace(/\r?\n/g,'')).length}字（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
       <div className="free-actions">
+        {!saved&&text&&<button className="btn" onClick={()=>{if(window.confirm('この問題の下書きを削除しますか？')){setText('');try{localStorage.removeItem(draftKey)}catch{setDraftSaved(false)}}}}>下書きを削除</button>}
         <button className="btn" onClick={() => setShowAnswer((v) => !v)}>
           {showAnswer ? '参考解答を隠す' : '参考解答・自己採点基準を見る'}
         </button>
@@ -564,8 +603,8 @@ function FreeCard({
       {showAnswer && (
         <div className="explanation">
           <h4>参考解答（オリジナル）</h4>
-          <p>{q.referenceAnswer}</p>
-          <h4>自己採点チェックリスト</h4>
+          <p className="reference-answer">{q.referenceAnswer}</p>
+          <h4>自己採点チェックリスト（公式採点ではありません）</h4>
           <ul className="rubric-list">
             {q.rubric.map((item, i) => (
               <li key={i}>
@@ -573,7 +612,7 @@ function FreeCard({
                   <input
                     type="checkbox"
                     checked={checked[i]}
-                    onChange={() => toggleCheck(i)}
+                    onChange={() => toggleCheck(i)} disabled={saved}
                   />
                   {item}
                 </label>
@@ -651,10 +690,12 @@ function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) 
 
 function HistoryView({
   attempts,
+  go,
   onClear,
   onImport,
 }: {
   attempts: Attempt[]
+  go: (tab: Tab) => void
   onClear: () => Promise<void>
   onImport: (list: Attempt[]) => Promise<void>
 }) {
@@ -757,6 +798,7 @@ function HistoryView({
       )}
 
       <h3>誤答復習</h3>
+      <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>未克服の{wrong.length}問から復習 →</button>
       {wrong.length === 0 ? (
         <p>誤答はありません。間違えた問題はここに一覧表示されます。</p>
       ) : (
@@ -765,7 +807,7 @@ function HistoryView({
             <li key={q.id}>
               <strong>{q.id}</strong>（{categoryLabel(q.category)}）：{q.question}
               <br />
-              正解：{q.options[q.answer]}
+              <details><summary>正解・解説を確認</summary><p>{q.options[q.answer]}</p><p>{q.explanation}</p></details>
             </li>
           ))}
         </ul>
