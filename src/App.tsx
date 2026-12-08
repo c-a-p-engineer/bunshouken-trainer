@@ -23,11 +23,12 @@ import {
   type Attempt,
 } from './lib/store'
 
-type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings'
+type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'ホーム' },
   { id: 'diagnostic', label: '実力診断' },
+  { id: 'lessons', label: '攻略ノート' },
   { id: 'quiz', label: '一問一答' },
   { id: 'practice', label: 'カテゴリ演習' },
   { id: 'writing', label: '読解・記述' },
@@ -69,7 +70,7 @@ export default function App() {
     const total = attempts.length
     const correct = attempts.filter((a) => a.correct).length
     const rate = total > 0 ? Math.round((correct / total) * 100) : 0
-    return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts) }
+    return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
   const changeGrade = (g: string) => {
@@ -97,6 +98,7 @@ export default function App() {
           <button
             key={t.id}
             className={tab === t.id ? 'tab active' : 'tab'}
+            aria-current={tab === t.id ? 'page' : undefined}
             onClick={() => setTab(t.id)}
           >
             {t.label}
@@ -109,7 +111,8 @@ export default function App() {
           <HomeView stats={stats} go={setTab} />
         )}
         {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
-        {tab === 'quiz' && <QuizView onRecord={recordAttempt} />}
+        {tab === 'quiz' && <QuizView onRecord={recordAttempt} go={setTab} />}
+        {tab === 'lessons' && <LessonsView go={setTab} />}
         {tab === 'practice' && <PracticeView onRecord={recordAttempt} />}
         {tab === 'writing' && <WritingView onRecord={recordAttempt} />}
         {tab === 'history' && (
@@ -147,14 +150,14 @@ function HomeView({
   stats,
   go,
 }: {
-  stats: { total: number; correct: number; rate: number; streak: number; today: number }
+  stats: { total: number; correct: number; rate: number; streak: number; today: number; covered: number }
   go: (tab: Tab) => void
 }) {
   return (
     <section>
-      <h2>文章検 2級対策をはじめましょう</h2>
-      <div className="exam-facts">
-        <h3>試験の概要（2級）</h3>
+      <div className="study-hero"><span className="eyebrow">LEVEL 02 / 学習ダッシュボード</span><h2>今日の5問で、<br />文章力を一歩前へ。</h2><p>短い演習を一区切りに。正解の理由まで理解しよう。</p><button className="btn hero-cta" onClick={() => go('quiz')}>5問チャレンジを始める →</button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <details className="exam-facts">
+        <summary>試験の概要（2級）</summary>
         <ul>
           <li>実施団体：公益財団法人日本漢字能力検定協会</li>
           <li>級：2級は最上位級</li>
@@ -170,7 +173,7 @@ function HomeView({
           </a>
           {' '}をご確認ください。
         </p>
-      </div>
+      </details>
 
       <div className="stat-cards">
         <div className="stat-card">
@@ -198,7 +201,7 @@ function HomeView({
         <button className="btn" onClick={() => go('writing')}>読解・記述演習をはじめる</button>
       </div>
 
-      <h3>収録問題（全100問・すべてオリジナル）</h3>
+      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length}問に回答</span><progress max={QUESTIONS.length} value={stats.covered} aria-label="回答済みの問題数" /></div><button className="btn lesson-link" onClick={() => go('lessons')}>攻略ノートで解き方を学ぶ →</button><h3>収録問題（全{QUESTIONS.length}問・オリジナル）</h3>
       <ul className="category-list">
         {CATEGORIES.map((c) => (
           <li key={c.id}>
@@ -242,14 +245,14 @@ function ChoiceCard({
           }
           return (
             <button key={i} className={cls} onClick={() => choose(i)} disabled={answered}>
-              {opt}
+              <span className="option-key">{String.fromCharCode(65 + i)}</span><span>{opt}</span>
             </button>
           )
         })}
       </div>
       {answered && (
-        <div className={selected === q.answer ? 'result ok' : 'result ng'}>
-          {selected === q.answer ? '正解です！' : '不正解です。正解は「' + q.options[q.answer] + '」です。'}
+        <div role="status" className={selected === q.answer ? 'result ok reward' : 'result ng'}>
+          {selected === q.answer ? '✓ 正解！ 理由も確認しよう。' : '不正解です。正解は「' + q.options[q.answer] + '」です。'}
         </div>
       )}
       {answered && (
@@ -347,42 +350,52 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
 
 // ================= 一問一答 =================
 
-function QuizView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) {
-  const [current, setCurrent] = useState<ChoiceQuestion>(() =>
-    shuffle(QUESTIONS.filter((q): q is ChoiceQuestion => q.kind === 'choice'))[0],
-  )
-  const [answered, setAnswered] = useState(false)
-
-  const next = () => {
-    const pool = QUESTIONS.filter((q): q is ChoiceQuestion => q.kind === 'choice')
-    setCurrent(shuffle(pool)[0])
-    setAnswered(false)
-  }
-
-  return (
-    <section>
-      <h2>一問一答</h2>
-      <p>ランダムに出題される選択式問題に答えて、すぐに解説を確認できます。</p>
-      <p>
-        カテゴリ：{categoryLabel(current.category)} ／ 難易度：{'★'.repeat(current.difficulty)}
-      </p>
-      <ChoiceCard
-        key={current.id}
-        q={current}
-        onAnswer={async (correct) => {
-          if (!answered) {
-            setAnswered(true)
-            await onRecord({ questionId: current.id, correct, answeredAt: Date.now() })
-          }
-        }}
-      />
-      {answered && (
-        <button className="btn primary" onClick={next}>
-          次の問題へ
-        </button>
-      )}
+function QuizView({ onRecord, go }: { onRecord: (a: Attempt) => Promise<void>; go: (tab: Tab) => void }) {
+  const fresh = () => shuffle(QUESTIONS.filter((q): q is ChoiceQuestion => q.kind === 'choice')).slice(0, 5)
+  const [pool, setPool] = useState(fresh)
+  const [index, setIndex] = useState(0)
+  const [answers, setAnswers] = useState<boolean[]>([])
+  const current = pool[index]
+  const score = answers.filter(Boolean).length
+  if (!current) return (
+    <section className="finish-panel">
+      <span className="eyebrow">SESSION COMPLETE</span>
+      <h2>5問チャレンジ完了！</h2>
+      <p className="big-score">{score} / {pool.length} 問正解</p>
+      <p>間違えた問題も、解説で理解できれば前進です。</p>
+      <button className="btn primary" onClick={() => go('home')}>学習を終える</button>
+      <button className="btn" onClick={() => {setPool(fresh()); setIndex(0); setAnswers([])}}>もう5問に挑戦</button>
     </section>
   )
+  const answered = answers.length > index
+  return (
+    <section>
+      <div className="session-head"><h2>5問チャレンジ</h2><span className="session-count">{index + 1} / {pool.length}</span></div>
+      <progress max={pool.length} value={answers.length} aria-label="チャレンジの進捗" />
+      <p className="question-meta">{categoryLabel(current.category)} ／ 難易度：{'★'.repeat(current.difficulty)} ／ 正解 {score}問</p>
+      <ChoiceCard key={current.id} q={current} onAnswer={(correct) => {
+        if (!answered) {
+          setAnswers(prev => [...prev, correct])
+          void onRecord({ questionId: current.id, correct, answeredAt: Date.now() })
+        }
+      }} />
+      {answered && <button className="btn primary" onClick={() => setIndex(i => i + 1)}>{index + 1 === pool.length ? '結果を見る' : '次の問題へ →'}</button>}
+      <button className="btn" onClick={() => go('home')}>ここで終える</button>
+    </section>
+  )
+}
+
+const LESSONS = [
+  ['語彙','選択肢を入れる前に、空欄の役割を決める。意味だけでなく、活用や助詞のつながりも確認。','齟齬＝食い違い。合意とは反対の意味。'],
+  ['文法・敬語','主語と述語、接続関係、敬語の対象を順に確認する。','社外へ自社の部長の訪問を伝えるなら「部長が伺います」。'],
+  ['読解','段落ごとに役割を付ける。主張・理由・具体例・反論を区別し、本文の根拠で選ぶ。','例にだけ合う選択肢を文章全体の要旨にしない。'],
+  ['資料分析','単位・母数・期間を先に確認。割合と実数、事実と推測を区別する。','40人中36人の修了率は90%。修了者数が最大とは限らない。'],
+  ['要約','筆者の主張と必要な理由を残し、重複・具体例・自分の意見を削る。','「便利だが課題がある。だから対策が必要」という因果を残す。'],
+  ['通信文','受信者が行動できる情報を漏らさない。目的・依頼内容・期限・条件・結び。','「なるべく早く」より「12月15日までに可否をご回答ください」。'],
+  ['論説文','事実の報告→意見→意見の論証→異なる意見と反論の四段落。指定条件を守る。','反対意見を認めた上で、なぜ自分の案が妥当かを具体的に示す。'],
+]
+function LessonsView({ go }: { go: (tab: Tab) => void }) {
+  return <section><span className="eyebrow">STRATEGY GUIDE</span><h2>7つの攻略ノート</h2><p>解き方を確認してから練習へ。必要な分野だけ読み返せます。</p><div className="lesson-grid">{LESSONS.map(([name, strategy, example], i) => <article className="lesson-card" key={name}><span className="eyebrow">SKILL {String(i+1).padStart(2,'0')}</span><h3>{name}</h3><p>{strategy}</p><div className="lesson-example"><strong>例：</strong>{example}</div><button className="btn" onClick={() => go(i >= 4 ? 'writing' : 'practice')}>演習へ →</button></article>)}</div><p><a href="https://www.kanken.or.jp/bunshouken/materials/degree.html" target="_blank" rel="noreferrer">公式の審査基準</a>を参考にした非公式の学習ガイドです。</p></section>
 }
 
 // ================= カテゴリ演習 =================
@@ -496,7 +509,7 @@ function FreeCard({
     const n = checked.filter(Boolean).length
     await onRecord({
       questionId: q.id,
-      correct: n >= Math.ceil(q.rubric.length / 2),
+      correct: n >= Math.ceil(q.rubric.length * 0.7),
       selfScore: { checked: n, total: q.rubric.length },
       answeredAt: Date.now(),
     })
@@ -567,7 +580,7 @@ function FreeCard({
               </li>
             ))}
           </ul>
-          <button className="btn primary" onClick={saveSelfScore} disabled={saved}>
+          <button className="btn primary" onClick={saveSelfScore} disabled={saved || !text.trim()}>
             {saved ? '自己採点を保存しました' : '自己採点を保存する'}
           </button>
         </div>
@@ -586,7 +599,7 @@ function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) 
     <section>
       <h2>読解・記述演習</h2>
       <p>
-        要約・論説文作成の記述問題です。参考解答と自己採点基準で振り返り、ChatGPTへの添削依頼用プロンプトをコピーできます。
+        要約・通信文・論説文作成の記述問題です。参考解答と自己採点基準で振り返り、ChatGPTへの添削依頼用プロンプトをコピーできます。
         記述答案は外部に送信されません。
       </p>
       <div className="category-grid">
@@ -599,6 +612,7 @@ function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) 
         >
           要約（{freeQuestionsByCategory('summary').length}問）
         </button>
+        <button className={category === 'letter' ? 'btn primary' : 'btn'} onClick={() => {setCategory('letter'); setIndex(0)}}>通信文（{freeQuestionsByCategory('letter').length}問）</button>
         <button
           className={category === 'essay' ? 'btn primary' : 'btn'}
           onClick={() => {
@@ -671,9 +685,9 @@ function HistoryView({
   }, [attempts])
 
   const wrong = useMemo(() => {
-    const wrongIds = new Set(
-      attempts.filter((a) => !a.correct).map((a) => a.questionId),
-    )
+    const latest = new Map<string, Attempt>()
+    for (const a of attempts) if (!latest.has(a.questionId) || latest.get(a.questionId)!.answeredAt <= a.answeredAt) latest.set(a.questionId, a)
+    const wrongIds = new Set([...latest.values()].filter(a => !a.correct).map(a => a.questionId))
     return QUESTIONS.filter(
       (q): q is ChoiceQuestion => q.kind === 'choice' && wrongIds.has(q.id),
     )
