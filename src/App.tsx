@@ -1,4 +1,6 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ACTIVITIES, type Activity, type ActivityMode } from './data/activities'
+import { masteryFor, normalizeBlank } from './lib/mastery'
 import { splitReadingLines } from './lib/reading'
 import { playFeedback, loadFeedback, saveFeedback, type FeedbackOptions } from './lib/feedback'
 import {
@@ -25,13 +27,14 @@ import {
   type Attempt,
 } from './lib/store'
 
-type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review' | 'mock'
+type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review' | 'mock' | 'lab'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'ホーム' },
   { id: 'diagnostic', label: '実力診断' },
   { id: 'mock', label: 'ミニ模試' },
   { id: 'lessons', label: '攻略ノート' },
+  { id: 'lab', label: 'ミニ練習' },
   { id: 'quiz', label: '一問一答' },
   { id: 'practice', label: 'カテゴリ演習' },
   { id: 'writing', label: '読解・記述' },
@@ -68,7 +71,7 @@ const MOBILE_ICONS: Partial<Record<Tab,string>>={
  settings:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',
  mock:'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
  diagnostic:'M4 5h16v14H4z M7 15l4-5 3 3 3-4',
- lessons:'M3 5h8l1 2 1-2h8v14h-8l-1 2-1-2H3z M12 7v12'
+ lessons:'M3 5h8l1 2 1-2h8v14h-8l-1 2-1-2H3z M12 7v12', lab:'M4 4h16v16H4z M8 12h8 M12 8v8'
 }
 function NavIcon({tab}:{tab:Tab}) {return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={MOBILE_ICONS[tab]??MOBILE_ICONS.home}/></svg>}
 type StudySize=3|5|10
@@ -78,8 +81,8 @@ function loadStudyPlan():StudyPlan{try{const p=JSON.parse(localStorage.getItem('
 function isShortQuestion(q:ChoiceQuestion){return Array.from((q.passage??'')+q.question+q.options.join('')).length<=180}
 function createStudyPool(attempts:Attempt[],plan:StudyPlan,review=false,category?:CategoryId){
   const latest=latestAttempts(attempts)
-  const choices=QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice'&&(!category||q.category===category)&&(!review||latest.get(q.id)?.correct===false)&&(review||plan.style!=='short'||isShortQuestion(q))&&(review||plan.style!=='new'||!latest.has(q.id)))
-  const tiers=[shuffle(choices.filter(q=>!latest.has(q.id))),shuffle(choices.filter(q=>latest.get(q.id)?.correct===false)),shuffle(choices.filter(q=>latest.get(q.id)?.correct===true))]
+  const choices=QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice'&&(!category||q.category===category)&&(!review||(latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()))&&(review||plan.style!=='short'||isShortQuestion(q))&&(review||plan.style!=='new'||!latest.has(q.id)))
+  const tiers=[shuffle(choices.filter(q=>!latest.has(q.id))),shuffle(choices.filter(q=>latest.get(q.id)?.correct===false)),shuffle(choices.filter(q=>latest.get(q.id)?.correct===true&&masteryFor(attempts,q.id).due<=Date.now())),shuffle(choices.filter(q=>latest.get(q.id)?.correct===true&&masteryFor(attempts,q.id).due>Date.now()))]
   const selected:ChoiceQuestion[]=[],usedPassages=new Set<string>(),usedCategories=new Set<CategoryId>()
   for(const tier of tiers){const remaining=[...tier];while(selected.length<plan.size&&remaining.length){let i=remaining.findIndex(q=>!usedCategories.has(q.category)&&(!q.passage||!usedPassages.has(q.passage)));if(i<0)i=remaining.findIndex(q=>!q.passage||!usedPassages.has(q.passage));if(i<0)break;const q=remaining.splice(i,1)[0];selected.push(q);usedCategories.add(q.category);if(q.passage)usedPassages.add(q.passage)}}
   if(selected.length<plan.size)selected.push(...tiers.flat().filter(q=>!selected.some(x=>x.id===q.id)).slice(0,plan.size-selected.length))
@@ -131,6 +134,8 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 }
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
+  const [labMode,setLabMode]=useState<ActivityMode|null>(null)
+  const openLab=(mode:ActivityMode)=>{setLabMode(mode);setTab('lab');window.scrollTo(0,0)}
   const [feedback,setFeedback]=useState(loadFeedback)
   const [studyPlan,setStudyPlan]=useState(loadStudyPlan)
   const changeStudyPlan=(p:StudyPlan)=>{setStudyPlan(p);try{localStorage.setItem('bunshouken-trainer:study-plan:v1',JSON.stringify(p))}catch{/* session only */}}
@@ -139,7 +144,7 @@ export default function App() {
   const [mockReadingAid,setMockReadingAid]=useState(false)
   const changeReadingAid=(value:boolean)=>{if(tab==='mock'){setMockReadingAid(value);return}setReadingAid(value);try{localStorage.setItem(READING_KEY,value?'on':'off')}catch{/* session only */}}
   const [menuOpen,setMenuOpen]=useState(false)
-  const focusMode=['quiz','review','diagnostic','practice','mock'].includes(tab)
+  const focusMode=['quiz','review','diagnostic','practice','mock','lab'].includes(tab)
   const readingScreen=focusMode||tab==='writing'
   const changeFeedback=(next:FeedbackOptions)=>{setFeedback(next);saveFeedback(next)}
   const [attempts, setAttempts] = useState<Attempt[]>([])
@@ -163,7 +168,7 @@ export default function App() {
     return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
-  const go = (next: Tab) => { setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
+  const go = (next: Tab) => { if(next==='lab')setLabMode(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
@@ -173,8 +178,8 @@ export default function App() {
     <ReadingContext.Provider value={{enabled:tab==='mock'?mockReadingAid:readingAid,change:changeReadingAid,exam:tab==='mock'}}>
     <FeedbackContext.Provider value={{options:feedback,change:changeFeedback}}>
     <div className={'app screen-'+tab+(focusMode?' focus-mode':'')+(editing?' keyboard-editing':'')}
-      onFocusCapture={e=>{if(e.target instanceof HTMLTextAreaElement)setEditing(true)}}
-      onBlurCapture={e=>{if(e.target instanceof HTMLTextAreaElement)setEditing(false)}}>
+      onFocusCapture={e=>{if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement&&e.target.type==='text')setEditing(true)}}
+      onBlurCapture={e=>{if(e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLInputElement&&e.target.type==='text')setEditing(false)}}>
       <header className="mobile-top">
         {focusMode?<button className="mobile-back" onClick={()=>{if(tab!=='mock'||window.confirm('模試画面から離れますか？ 未提出の回答は保存されません。'))go('home')}} aria-label="ホームへ戻る">‹</button>:<span className="mobile-brand"><NavIcon tab="home"/></span>}
         <div className="mobile-top-title"><strong>{focusMode?TABS.find(t=>t.id===tab)?.label:'文章検トレーナー'}</strong><small>{focusMode?'文章検 2級 · 非公式':'文章検 2級対策 · 非公式'}</small></div>
@@ -221,7 +226,8 @@ export default function App() {
         {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
         {tab === 'lessons' && <LessonsView go={go} />}
         {tab === 'practice' && <PracticeView onRecord={recordAttempt} attempts={attempts} plan={studyPlan} onPlan={changeStudyPlan}/>}
-        {tab === 'writing' && <WritingView onRecord={recordAttempt} />}
+        {tab === 'writing' && <WritingView onRecord={recordAttempt} openLab={openLab}/>}
+        {tab === 'lab' && <ActivityView attempts={attempts} onRecord={recordAttempt} initialMode={labMode} go={go} size={studyPlan.size}/>}
         {tab === 'history' && (
           <HistoryView
             attempts={attempts}
@@ -272,7 +278,7 @@ function HomeView({
     <section>
       <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
       <div className="quick-launch">
-        {([{id:'review',title:'誤答復習',desc:'苦手をもう一度'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
+        {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'誤答復習',desc:'苦手をもう一度'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
       </div>
       <div className="stat-cards">
         <div className="stat-card">
@@ -327,14 +333,14 @@ function HomeView({
 
 function SkillMap({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}) {
   const latest=latestAttempts(attempts)
-  const wrong=QUESTIONS.filter(q=>q.kind==='choice'&&latest.get(q.id)?.correct===false).length
-  const recovered=QUESTIONS.filter(q=>q.kind==='choice'&&latest.get(q.id)?.correct===true&&attempts.some(a=>a.questionId===q.id&&!a.correct)).length
+  const wrong=QUESTIONS.filter(q=>q.kind==='choice'&&latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()).length
+  const recovered=QUESTIONS.filter(q=>q.kind==='choice'&&masteryFor(attempts,q.id).level===3).length
   return <section className="skill-map"><div className="session-head"><h3>スキルマップ</h3><span className="eyebrow">7 SKILLS</span></div>
-    <div className="review-banner"><div><strong>{wrong}問</strong> 復習対象 <small>再正解で克服した問題：{recovered}問</small></div><button className="btn primary" onClick={()=>go('review')}>復習する →</button></div>
+    <div className="review-banner"><div><strong>{wrong}問</strong> 復習対象 <small>定着レベル3：{recovered}問</small></div><button className="btn primary" onClick={()=>go('review')}>復習する →</button></div>
     <div className="skills-grid">{CATEGORIES.map(c=>{
-      const questions=questionsByCategory(c.id), completed=questions.filter(q=>latest.has(q.id)).length, correct=questions.filter(q=>latest.get(q.id)?.correct).length
-      return <article key={c.id} className="skill-tile"><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の直近正解・自己評価達成数'} /><small>演習済 {completed}問</small></article>
-    })}</div><p className="skill-note">直近の正答・自己評価に基づく進捗です。公式得点や合格可能性ではありません。</p></section>
+      const questions=questionsByCategory(c.id).filter(q=>q.kind==='choice'), completed=questions.filter(q=>latest.has(q.id)).length, correct=questions.filter(q=>masteryFor(attempts,q.id).level===3).length
+      return <article key={c.id} className="skill-tile"><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の定着問題数'} /><small>演習済 {completed}問</small></article>
+    })}</div><p className="skill-note">定着は正答を別の日に重ねてレベル3に到達した選択式問題です。1・3・7日を目安に復習対象になります。自己採点や公式合格判定とは別です。</p></section>
 }
 
 // ================= 選択式問題の共通コンポーネント =================
@@ -483,7 +489,7 @@ function QuizView({onRecord,go,attempts,review=false,plan}:{onRecord:(a:Attempt)
   const current=pool[index]
   const score=answers.filter(Boolean).length
   let combo=0;for(let i=answers.length-1;i>=0&&answers[i];i--)combo++
-  const title=review?'誤答リベンジ':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':plan.size+'問チャレンジ'
+  const title=review?'定着・復習':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':plan.size+'問チャレンジ'
   const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
   if(!current||ended)return <section className="finish-panel"><span className="eyebrow">今回の学習</span><h2>{pool.length===0?(review?'復習対象はありません':'条件に合う未回答問題はありません'):ended?'ここまでお疲れさま':title+'完了！'}</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<p>{pool.length===0?'ホームで出題条件を変更できます。':'続けても、今日はここで終えても大丈夫です。'}</p><button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう'+plan.size+'問'}</button>}</section>
   return <section><div className="session-strip"><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div><FeedbackControls compact/><ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/><div className="quiz-actions"><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></div></section>
@@ -573,20 +579,34 @@ function FreeCard({
   const [showAnswer, setShowAnswer] = useState(false)
   const [saved, setSaved] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [copyFallback,setCopyFallback]=useState('')
+  const [saving,setSaving]=useState(false)
+  const savingLock=useRef(false)
+  const [saveError,setSaveError]=useState(false)
+  const [outlineOpen,setOutlineOpen]=useState(false)
+  const outlineLabels=q.category==='essay'?['事実・経験（第1段落）','自分の意見（第2段落）','理由・具体例（第3段落）','異なる意見と反論（第4段落）']:q.category==='letter'?['相手・目的','必要な事実・条件','依頼・結び']:['中心となる主張','理由・条件','省けない情報']
+  const outlineKey=draftKey+':outline'
+  const [outline,setOutline]=useState<string[]>(()=>{try{const raw=JSON.parse(localStorage.getItem(outlineKey)??'[]');return outlineLabels.map((_,i)=>typeof raw[i]==='string'?raw[i]:'')}catch{return outlineLabels.map(()=> '')}})
+  const updateOutline=(i:number,value:string)=>{const next=outline.map((v,j)=>j===i?value:v);setOutline(next);try{localStorage.setItem(outlineKey,JSON.stringify(next));setDraftSaved(true)}catch{setDraftSaved(false)}}
+  const writeDraft=(value:string)=>{setText(value);try{localStorage.setItem(draftKey,value);setDraftSaved(true)}catch{setDraftSaved(false)}}
+  const limit=q.question.match(/(\d+)\s*[〜～~]\s*(\d+)\s*字/)
+  const chars=Array.from(text.replace(/\r?\n/g,'')).length
 
   const toggleCheck = (i: number) => {
     setChecked((prev) => prev.map((v, j) => (j === i ? !v : v)))
   }
 
   const saveSelfScore = async () => {
+    if(savingLock.current)return
+    savingLock.current=true;setSaving(true);setSaveError(false)
     const n = checked.filter(Boolean).length
-    await onRecord({
+    try{await onRecord({
       questionId: q.id,
       correct: n >= Math.ceil(q.rubric.length * 0.7),
       selfScore: { checked: n, total: q.rubric.length },
       answeredAt: Date.now(),
     })
-    setSaved(true)
+    setSaved(true)}catch{setSaveError(true)}finally{savingLock.current=false;setSaving(false)}
   }
 
   const copyPrompt = async () => {
@@ -596,11 +616,7 @@ function FreeCard({
       setCopied(true)
     } catch {
       // クリップボードが使えない場合はテキストエリアに表示する
-      const el = document.getElementById('prompt-fallback-' + q.id) as HTMLTextAreaElement | null
-      if (el) {
-        el.value = prompt
-        el.select()
-      }
+      setCopyFallback(prompt)
     }
   }
 
@@ -608,18 +624,19 @@ function FreeCard({
     <article className="question-card">
       {q.passage&&<div ref={writingPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>writingQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}
       <div ref={writingQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>writingPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div>
+      <div className="writing-stage"><button className="btn" aria-expanded={outlineOpen} onClick={()=>setOutlineOpen(v=>!v)}>{outlineOpen?'構成メモを閉じる':'まず構成だけ考える（任意）'}</button>{outlineOpen&&<div className="outline-fields">{outlineLabels.map((label,i)=><label key={label}>{label}<textarea rows={2} value={outline[i]} onChange={e=>updateOutline(i,e.target.value)} placeholder="箇条書きでもOK"/></label>)}<button className="btn" disabled={saved||!outline.some(v=>v.trim())} onClick={()=>{if(!text.trim()||window.confirm('現在の答案の末尾に構成メモを追加しますか？'))writeDraft([text,outline.filter(v=>v.trim()).join('\n')].filter(v=>v.trim()).join('\n'))}}>構成メモを答案へ追加</button><small>構成メモは端末内に保存されます。全文を書かなくてもここで終えられます。</small></div>}</div>
       <textarea
         className="free-text"
         value={text}
         readOnly={saved}
-        onChange={(e) => { const value=e.target.value;setText(value);try{localStorage.setItem(draftKey,value);setDraftSaved(true)}catch{setDraftSaved(false)} }}
+        onChange={e=>writeDraft(e.target.value)}
         rows={8}
         autoComplete="off"
         spellCheck={false}
         placeholder="ここにあなたの答案を書いてください。外部には送信されません。"
         aria-label="答案入力欄"
       />
-      <p className="char-count">現在の文字数：{Array.from(text.replace(/\r?\n/g,'')).length}字（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
+      <p className="char-count">{chars}字{limit?' / 目安 '+limit[1]+'〜'+limit[2]+'字':''}（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
       <div className="free-actions">
         {!saved&&text&&<button className="btn" onClick={()=>{if(window.confirm('この問題の下書きを削除しますか？')){setText('');try{localStorage.removeItem(draftKey)}catch{setDraftSaved(false)}}}}>下書きを削除</button>}
         <button className="btn" onClick={() => setShowAnswer((v) => !v)}>
@@ -630,14 +647,16 @@ function FreeCard({
         </button>
       </div>
       {copied && <p className="result ok">プロンプトをコピーしました。ChatGPTに貼り付けて添削を依頼できます（このアプリから外部へデータは送信されません）。</p>}
-      <textarea
+      {copyFallback&&<textarea
         id={'prompt-fallback-' + q.id}
+        value={copyFallback}
+        onFocus={e=>e.currentTarget.select()}
         className="prompt-fallback"
         readOnly
         aria-label="コピー用プロンプト"
         rows={3}
-        placeholder="コピーに失敗した場合はこちらにプロンプトが表示されます。"
-      />
+        placeholder="コピー用プロンプト"
+      />}
       {showAnswer && (
         <div className="explanation">
           <h4>参考解答（オリジナル）</h4>
@@ -657,8 +676,9 @@ function FreeCard({
               </li>
             ))}
           </ul>
-          <button className="btn primary" onClick={saveSelfScore} disabled={saved || !text.trim()}>
-            {saved ? '自己採点を保存しました' : '自己採点を保存する'}
+          {saveError&&<p className="result ng">保存できませんでした。再試行してください。</p>}
+          <button className="btn primary" onClick={saveSelfScore} disabled={saved || saving || !text.trim()}>
+            {saved ? '自己採点を保存しました' : saving?'保存中…':'自己採点を保存する'}
           </button>
         </div>
       )}
@@ -666,7 +686,47 @@ function FreeCard({
   )
 }
 
-function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) {
+const ACTIVITY_LABELS:Record<ActivityMode,{title:string;desc:string}>={
+ order:{title:'文章組み立て',desc:'タップで文を並べる'},error:{title:'誤文発見',desc:'おかしい文を見抜く'},card:{title:'単語カード',desc:'思い出してから裏返す'},blank:{title:'穴埋め記述',desc:'短い答えを入力する'}
+}
+function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[];onRecord:(a:Attempt)=>Promise<void>;initialMode:ActivityMode|null;go:(t:Tab)=>void;size:number}){
+ const [mode,setMode]=useState<ActivityMode|null>(initialMode)
+ const makePool=(m:ActivityMode)=>shuffle(ACTIVITIES.filter(q=>q.mode===m)).sort((a,b)=>{const ma=masteryFor(attempts,a.id),mb=masteryFor(attempts,b.id);if(m==='card'){const la=latestAttempts(attempts).get(a.id),lb=latestAttempts(attempts).get(b.id);return Number(la?.correct===true)-Number(lb?.correct===true)}return Number(ma.due>Date.now())-Number(mb.due>Date.now())||ma.level-mb.level}).slice(0,size)
+ const [pool,setPool]=useState<Activity[]>(()=>initialMode?makePool(initialMode):[])
+ const [index,setIndex]=useState(0)
+ const [answers,setAnswers]=useState<boolean[]>([])
+ const [ended,setEnded]=useState(false)
+ const start=(m:ActivityMode)=>{setMode(m);setPool(makePool(m));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo(0,0)}
+ if(!mode)return <section><h2>ミニ練習</h2><p>短い操作で文章力を練習。正解した内容は日を空けて復習します。</p><div className="activity-menu">{(Object.keys(ACTIVITY_LABELS) as ActivityMode[]).map(m=><button key={m} className="launch-card" onClick={()=>start(m)}><span className="activity-symbol" aria-hidden="true">{{order:'↕',error:'✓',card:'あ',blank:'＿'}[m]}</span><span><strong>{ACTIVITY_LABELS[m].title}</strong><small>{ACTIVITY_LABELS[m].desc} · {ACTIVITIES.filter(q=>q.mode===m).length}問</small></span></button>)}</div><button className="btn" onClick={()=>go('writing')}>全文の記述練習へ</button></section>
+ const q=pool[index]
+ if(!q||ended)return <section className="finish-panel"><h2>{ACTIVITY_LABELS[mode].title} お疲れさま</h2><p className="big-score">{answers.filter(Boolean).length} / {answers.length} {mode==='card'?'枚思い出せた':'問正解'}</p><RoundProgress answers={answers} total={answers.length}/><details className="answer-review"><summary>今回の内容を振り返る</summary>{pool.slice(0,answers.length).map((x,i)=><article className="review-detail" key={x.id}><strong>{answers[i]?'✓':'×'} {x.question}</strong><p>{x.mode==='order'?x.lines.join(' → '):x.mode==='error'?x.correction:x.mode==='card'?x.meaning:x.accepted.join('／')}</p><p>{x.explanation}</p></article>)}</details><button className="btn primary" onClick={()=>setMode(null)}>練習を選ぶ</button><button className="btn" onClick={()=>start(mode)}>もう一度</button><button className="btn" onClick={()=>go('home')}>ホームへ</button></section>
+ return <section><div className="session-strip"><div className="session-head"><h2>{ACTIVITY_LABELS[mode].title}</h2><span className="session-count">{index+1}/{pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/></div><ActivityCard key={q.id} q={q} onRecord={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now(),...(q.mode==='card'?{selfScore:{checked:correct?1:0,total:1}}:{})})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo(0,0)}}>ここで終える・結果を見る</button></section>
+}
+function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Promise<void>;onNext:()=>void}){
+ const {options}=useContext(FeedbackContext)
+ const [order]=useState(()=>q.mode==='order'?(()=>{const x=shuffle(q.lines.map((_,i)=>i));return x.every((v,i)=>v===i)?[...x.slice(1),x[0]]:x})():[])
+ const [chosen,setChosen]=useState<number[]>([])
+ const [input,setInput]=useState('')
+ const [flipped,setFlipped]=useState(false)
+ const [result,setResult]=useState<boolean|null>(null)
+ const [saving,setSaving]=useState(false)
+ const [failed,setFailed]=useState(false)
+ const [paused,setPaused]=useState(false)
+ const lock=useRef(false),advanced=useRef(false),next=useRef(onNext);next.current=onNext
+ const advance=()=>{if(!advanced.current){advanced.current=true;next.current()}}
+ useEffect(()=>{if(result!==true||q.mode==='card'||saving||failed||paused||!options.auto||document.hidden)return;const t=window.setTimeout(()=>{if(!document.hidden&&!advanced.current){advanced.current=true;next.current()}},850);const hidden=()=>{if(document.hidden)setPaused(true)};document.addEventListener('visibilitychange',hidden);return()=>{window.clearTimeout(t);document.removeEventListener('visibilitychange',hidden)}},[result,saving,failed,paused,options.auto,q.mode])
+ const submit=(correct:boolean)=>{if(lock.current)return;lock.current=true;setResult(correct);setSaving(true);if(q.mode!=='card')playFeedback(correct,options);void onRecord(correct).catch(()=>setFailed(true)).finally(()=>setSaving(false))}
+ const answer=q.mode==='order'?q.lines.join('\n'):q.mode==='error'?q.correction:q.mode==='card'?q.meaning:q.accepted.join('／')
+ return <article className="activity-card"><p className="question-text">{q.question}</p>
+ {q.mode==='order'&&<><div className="order-target">{chosen.length===0?<p>下の文章を順番にタップしてください。</p>:chosen.map((i,n)=><button key={i} disabled={result!==null} onClick={()=>setChosen(prev=>prev.filter(x=>x!==i))}><span>{n+1}</span>{q.lines[i]}<span aria-hidden="true">×</span></button>)}</div><div className="activity-options">{order.filter(i=>!chosen.includes(i)).map(i=><button key={i} disabled={result!==null} onClick={()=>setChosen(v=>[...v,i])}>{q.lines[i]}</button>)}</div>{result===null&&<div className="activity-actions"><button className="btn" disabled={!chosen.length} onClick={()=>setChosen([])}>やり直す</button><button className="btn primary" disabled={chosen.length!==q.lines.length} onClick={()=>submit(chosen.every((x,i)=>x===i))}>答え合わせ</button></div>}</>}
+ {q.mode==='error'&&<div className="activity-options">{q.lines.map((line,i)=><button key={i} disabled={result!==null} className={result!==null&&i===q.bad?'activity-correct':''} onClick={()=>submit(i===q.bad)}>{line}</button>)}</div>}
+ {q.mode==='card'&&<><button className="flip-card" disabled={flipped} onClick={()=>setFlipped(true)}>{flipped?<><strong>{q.meaning}</strong><small>{q.example}</small></>:<><strong>{q.question}</strong><small>タップして意味を見る</small></>}</button>{flipped&&result===null&&<div className="activity-actions"><button className="btn" onClick={()=>submit(false)}>まだ覚えていない</button><button className="btn primary" onClick={()=>submit(true)}>思い出せた</button></div>}</>}
+ {q.mode==='blank'&&<><div className="blank-template">{q.template}</div><form onSubmit={e=>{e.preventDefault();if(input.trim())submit(q.accepted.some(x=>normalizeBlank(x)===normalizeBlank(input)))}}><label className="blank-label">空欄に入る語句<input type="text" value={input} disabled={result!==null} onChange={e=>setInput(e.target.value)} autoComplete="off" spellCheck={false} placeholder="ここに入力"/></label>{result===null&&<button className="btn primary" disabled={!input.trim()}>答え合わせ</button>}</form><p className="skill-note">登録した表現との一致で判定します。別の自然な表現もあり得ます。</p></>}
+ {result!==null&&<div className={'activity-result '+(result?'right':'wrong')} role="status"><strong>{q.mode==='card'?(result?'覚えていた':'復習しよう'):result?'正解！':'登録解答と一致しません'}</strong><p className="activity-answer">{answer}</p><p>{q.explanation}</p>{failed&&<p>履歴を保存できませんでした。</p>}<div className="activity-actions">{result&&q.mode!=='card'&&options.auto&&!paused&&!failed&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={saving} onClick={advance}>{saving?'保存中…':'次へ →'}</button></div></div>}
+ </article>
+}
+
+function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<void>;openLab:(m:ActivityMode)=>void }) {
   const [category, setCategory] = useState<CategoryId>('summary')
   const [index, setIndex] = useState(0)
   const pool = useMemo(() => freeQuestionsByCategory(category), [category])
@@ -675,6 +735,7 @@ function WritingView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) 
   return (
     <section>
       <h2>読解・記述演習</h2>
+      <div className="writing-ladder"><button className="btn" onClick={()=>openLab('blank')}>STEP 1　穴埋めで準備</button><button className="btn" onClick={()=>openLab('order')}>STEP 2　文章を組み立てる</button><div><strong>STEP 3　構成メモ → 全文を書く</strong><small>以下から記述問題を選んで練習できます。</small></div></div>
       <p className="skill-note">時間制限・自動送りなし。まずは一段落や箇条書きで構成を考え、余裕のあるときに全文を書きましょう。下書きは端末に保存されます。</p>
       <p>
         要約・通信文・論説文作成の記述問題です。参考解答と自己採点基準で振り返り、ChatGPTへの添削依頼用プロンプトをコピーできます。
@@ -767,7 +828,7 @@ function HistoryView({
   const wrong = useMemo(() => {
     const latest = new Map<string, Attempt>()
     for (const a of attempts) if (!latest.has(a.questionId) || latest.get(a.questionId)!.answeredAt <= a.answeredAt) latest.set(a.questionId, a)
-    const wrongIds = new Set([...latest.values()].filter(a => !a.correct).map(a => a.questionId))
+    const wrongIds = new Set([...latest.values()].filter(a => masteryFor(attempts,a.questionId).due<=Date.now()).map(a => a.questionId))
     return QUESTIONS.filter(
       (q): q is ChoiceQuestion => q.kind === 'choice' && wrongIds.has(q.id),
     )
@@ -836,10 +897,10 @@ function HistoryView({
         </ul>
       )}
 
-      <h3>誤答復習</h3>
-      <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>未克服の{wrong.length}問から復習 →</button>
+      <h3>定着・復習</h3>
+      <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>復習時期の{wrong.length}問から復習 →</button>
       {wrong.length === 0 ? (
-        <p>誤答はありません。間違えた問題はここに一覧表示されます。</p>
+        <p>今すぐ復習する選択式問題はありません。</p>
       ) : (
         <ul className="wrong-list">
           {wrong.map((q) => (

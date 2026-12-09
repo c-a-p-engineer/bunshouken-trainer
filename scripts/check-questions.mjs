@@ -98,3 +98,15 @@ const { QUESTIONS } = await import('data:text/javascript;base64,'+Buffer.from(ba
 const seenContent=new Set()
 for(const q of QUESTIONS){const signature=q.question+'\n'+(q.passage??'');if(Number(q.id.slice(1))>200){if(seenContent.has(signature))throw new Error('問題の重複: '+q.id);if(q.kind==='choice'&&new Set(q.options).size!==4)throw new Error('選択肢の重複: '+q.id)}seenContent.add(signature)}
 console.log('追加問題の重複検査OK')
+
+const activitySrc=readFileSync(path.join(__dirname,'..','src','data','activities.ts'),'utf8')
+const activityCode=ts.transpileModule(activitySrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const {ACTIVITIES}=await import('data:text/javascript;base64,'+Buffer.from(activityCode).toString('base64'))
+if(ACTIVITIES.length!==38||new Set(ACTIVITIES.map(x=>x.id)).size!==38)throw new Error('ミニ練習の件数・ID異常')
+for(const q of ACTIVITIES){if(q.mode==='order'&&(q.lines.length<3||new Set(q.lines).size!==q.lines.length))throw new Error(q.id);if(q.mode==='error'&&(!q.lines[q.bad]||!q.correction))throw new Error(q.id);if(q.mode==='blank'&&(!q.template.includes('【　】')||!q.accepted.length))throw new Error(q.id);if(q.mode==='card'&&(!q.meaning||!q.example))throw new Error(q.id)}
+const msrc=readFileSync(path.join(__dirname,'..','src','lib','mastery.ts'),'utf8')
+const mcode=ts.transpileModule(msrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const {masteryFor,normalizeBlank}=await import('data:text/javascript;base64,'+Buffer.from(mcode).toString('base64'))
+const d=86400000,id='q001',at=(t,correct=true)=>({questionId:id,correct,answeredAt:t})
+if(masteryFor([at(0),at(1000),at(d),at(2*d)],id).level!==3||masteryFor([at(0),at(1000)],id).level!==1||masteryFor([at(0),at(d),at(2*d,false)],id).level!==0||masteryFor([{...at(0),selfScore:{checked:1,total:1}}],id).level!==0||normalizeBlank(' １７。 ')!=='17')throw new Error('習熟度・穴埋め検証失敗')
+console.log('ミニ練習・習熟度の検証OK')
