@@ -8,4 +8,4 @@ export function masteryFor(attempts:Attempt[],id:string):Mastery{
  for(const a of history){lastCorrect=a.correct;if(!a.correct){level=0;due=a.answeredAt;continue}if(level===0||a.answeredAt-lastAdvance>=DAY){level=Math.min(3,level+1) as 1|2|3;lastAdvance=a.answeredAt;due=a.answeredAt+[0,1,3,7][level]*DAY}}
  return {level,due,lastCorrect}
 }
-export function normalizeBlank(s:string){return s.normalize('NFKC').trim().replace(/[\\s、。,.]+$/g,'').replace(/^\\s+/g,'')}
+export function normalizeBlank(s:string){return s.normalize('NFKC').trim().replace(/[\s、。,.]+$/g,'').replace(/^\s+/g,'')}
