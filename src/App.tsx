@@ -59,7 +59,7 @@ function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
 }
 const MOBILE_TABS: {id: Tab; icon: string; label: string}[] = [
   {id:'home', icon:'⌂', label:'ホーム'}, {id:'quiz', icon:'▶', label:'演習'},
-  {id:'practice', icon:'▦', label:'分野'}, {id:'writing', icon:'✎', label:'記述'},
+  {id:'lab', icon:'▦', label:'ミニ練習'}, {id:'writing', icon:'✎', label:'記述'},
   {id:'review', icon:'↺', label:'復習'}, {id:'history', icon:'▥', label:'記録'},
 ]
 const MOBILE_ICONS: Partial<Record<Tab,string>>={
@@ -145,7 +145,7 @@ export default function App() {
   const changeReadingAid=(value:boolean)=>{if(tab==='mock'){setMockReadingAid(value);return}setReadingAid(value);try{localStorage.setItem(READING_KEY,value?'on':'off')}catch{/* session only */}}
   const [menuOpen,setMenuOpen]=useState(false)
   const focusMode=['quiz','review','diagnostic','practice','mock','lab'].includes(tab)
-  const readingScreen=focusMode||tab==='writing'
+  const readingScreen=(focusMode&&tab!=='lab')||tab==='writing'
   const changeFeedback=(next:FeedbackOptions)=>{setFeedback(next);saveFeedback(next)}
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [grade, setGrade] = useState<string>('2級')
@@ -165,7 +165,7 @@ export default function App() {
     const total = attempts.length
     const correct = attempts.filter((a) => a.correct).length
     const rate = total > 0 ? Math.round((correct / total) * 100) : 0
-    return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)).map(a => a.questionId)).size }
+    return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)||ACTIVITIES.some(q=>q.id===a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
   const go = (next: Tab) => { if(next==='lab')setLabMode(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
@@ -277,6 +277,7 @@ function HomeView({
   return (
     <section>
       <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
       <div className="quick-launch">
         {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'定着・復習',desc:'復習時期の問題を解く'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
       </div>
@@ -300,7 +301,7 @@ function HomeView({
       </div>
 
       <SkillMap attempts={attempts} go={go} />
-      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length}問に回答</span><progress max={QUESTIONS.length} value={stats.covered} aria-label="回答済みの問題数" /></div><details className="bank-details"><summary>収録問題（全{QUESTIONS.length}問・オリジナル）</summary>
+      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length+ACTIVITIES.length}問・枚に回答</span><progress max={QUESTIONS.length+ACTIVITIES.length} value={stats.covered} aria-label="回答済みの問題数" /></div><details className="bank-details"><summary>収録問題（{QUESTIONS.length}問＋ミニ練習{ACTIVITIES.length}問・枚）</summary>
       <ul className="category-list">
         {CATEGORIES.map((c) => (
           <li key={c.id}>
@@ -586,6 +587,8 @@ function FreeCard({
   const savingLock=useRef(false)
   const [saveError,setSaveError]=useState(false)
   const [outlineOpen,setOutlineOpen]=useState(false)
+  const answerInputRef=useRef<HTMLTextAreaElement>(null)
+  const answerPanelRef=useRef<HTMLDivElement>(null)
   const outlineLabels=q.category==='essay'?['事実・経験（第1段落）','自分の意見（第2段落）','理由・具体例（第3段落）','異なる意見と反論（第4段落）']:q.category==='letter'?['相手・目的','必要な事実・条件','依頼・結び']:['中心となる主張','理由・条件','省けない情報']
   const outlineKey=draftKey+':outline'
   const [outline,setOutline]=useState<string[]>(()=>{try{const raw=JSON.parse(localStorage.getItem(outlineKey)??'[]');return outlineLabels.map((_,i)=>typeof raw[i]==='string'?raw[i]:'')}catch{return outlineLabels.map(()=> '')}})
@@ -627,7 +630,9 @@ function FreeCard({
       {q.passage&&<div ref={writingPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>writingQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}
       <div ref={writingQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>writingPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div>
       <div className="writing-stage"><button className="btn" aria-expanded={outlineOpen} onClick={()=>setOutlineOpen(v=>!v)}>{outlineOpen?'構成メモを閉じる':'まず構成だけ考える（任意）'}</button>{outlineOpen&&<div className="outline-fields">{outlineLabels.map((label,i)=><label key={label}>{label}<textarea rows={2} value={outline[i]} onChange={e=>updateOutline(i,e.target.value)} placeholder="箇条書きでもOK"/></label>)}<button className="btn" disabled={saved||!outline.some(v=>v.trim())} onClick={()=>{if(!text.trim()||window.confirm('現在の答案の末尾に構成メモを追加しますか？'))writeDraft([text,outline.filter(v=>v.trim()).join('\n')].filter(v=>v.trim()).join('\n'))}}>構成メモを答案へ追加</button><small>構成メモは端末内に保存されます。全文を書かなくてもここで終えられます。</small></div>}</div>
+      <div className="writing-input-tools"><strong>答案</strong><button className="btn" onClick={()=>answerInputRef.current?.focus()}>入力する</button></div>
       <textarea
+        ref={answerInputRef}
         className="free-text"
         value={text}
         readOnly={saved}
@@ -638,10 +643,10 @@ function FreeCard({
         placeholder="ここにあなたの答案を書いてください。外部には送信されません。"
         aria-label="答案入力欄"
       />
-      <p className="char-count">{chars}字{limit?' / 目安 '+limit[1]+'〜'+limit[2]+'字':''}（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
+      <p className={'char-count '+(limit&&chars>=Number(limit[1])&&chars<=Number(limit[2])?'within-limit':limit&&chars>Number(limit[2])?'over-limit':'')}>{chars}字{limit?' / 目安 '+limit[1]+'〜'+limit[2]+'字':''}（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
       <div className="free-actions">
         {!saved&&text&&<button className="btn" onClick={()=>{if(window.confirm('この問題の下書きを削除しますか？')){setText('');try{localStorage.removeItem(draftKey)}catch{setDraftSaved(false)}}}}>下書きを削除</button>}
-        <button className="btn" onClick={() => setShowAnswer((v) => !v)}>
+        <button className="btn" onClick={() => {setShowAnswer(v=>!v);if(!showAnswer)requestAnimationFrame(()=>answerPanelRef.current?.scrollIntoView({block:'start',behavior:'auto'}))}}>
           {showAnswer ? '参考解答を隠す' : '参考解答・自己採点基準を見る'}
         </button>
         <button className="btn" onClick={copyPrompt}>
@@ -660,7 +665,7 @@ function FreeCard({
         placeholder="コピー用プロンプト"
       />}
       {showAnswer && (
-        <div className="explanation">
+        <div ref={answerPanelRef} className="explanation">
           <h4>参考解答（オリジナル）</h4>
           <p className="reference-answer">{q.referenceAnswer}</p>
           <h4>自己採点チェックリスト（公式採点ではありません）</h4>
@@ -712,6 +717,8 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
  const [errorChoice,setErrorChoice]=useState<number|null>(null)
  const [input,setInput]=useState('')
  const [flipped,setFlipped]=useState(false)
+ const composing=useRef(false)
+ const activityResultRef=useRef<HTMLDivElement>(null)
  const [result,setResult]=useState<boolean|null>(null)
  const [saving,setSaving]=useState(false)
  const [failed,setFailed]=useState(false)
@@ -720,25 +727,31 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
  const advance=()=>{if(!advanced.current){advanced.current=true;next.current()}}
  useEffect(()=>{if(result!==true||q.mode==='card'||saving||failed||paused||!options.auto||document.hidden)return;const t=window.setTimeout(()=>{if(!document.hidden&&!advanced.current){advanced.current=true;next.current()}},850);const hidden=()=>{if(document.hidden)setPaused(true)};document.addEventListener('visibilitychange',hidden);return()=>{window.clearTimeout(t);document.removeEventListener('visibilitychange',hidden)}},[result,saving,failed,paused,options.auto,q.mode])
  const submit=(correct:boolean)=>{if(lock.current)return;lock.current=true;setResult(correct);setSaving(true);if(q.mode!=='card')playFeedback(correct,options);void onRecord(correct).catch(()=>setFailed(true)).finally(()=>setSaving(false))}
+ useEffect(()=>{if(result!==null&&(!result||q.mode==='card'||!options.auto)&&window.matchMedia('(max-width:700px)').matches)activityResultRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[result,options.auto,q.mode])
  const answer=q.mode==='order'?q.lines.join('\n'):q.mode==='error'?q.correction:q.mode==='card'?q.meaning:q.accepted.join('／')
- return <article className="activity-card">{q.mode!=='card'&&<p className="question-text">{q.question}</p>}
- {q.mode==='order'&&<><div className="order-target">{chosen.length===0?<p>下の文章を順番にタップしてください。</p>:chosen.map((i,n)=><button key={i} disabled={result!==null} onClick={()=>setChosen(prev=>prev.filter(x=>x!==i))}><span>{n+1}</span>{q.lines[i]}<span aria-hidden="true">×</span></button>)}</div><div className="activity-options">{order.filter(i=>!chosen.includes(i)).map(i=><button key={i} disabled={result!==null} onClick={()=>setChosen(v=>[...v,i])}>{q.lines[i]}</button>)}</div>{result===null&&<div className="activity-actions"><button className="btn" disabled={!chosen.length} onClick={()=>setChosen([])}>やり直す</button><button className="btn primary" disabled={chosen.length!==q.lines.length} onClick={()=>submit(chosen.every((x,i)=>x===i))}>答え合わせ</button></div>}</>}
+ return <article className={'activity-card activity-'+q.mode+(result!==null?' activity-answered':'')}>{q.mode!=='card'&&<p className="question-text">{q.question}</p>}
+ {q.mode==='order'&&<><div className="order-counter">選択済み {chosen.length} / {q.lines.length}</div><div className="order-target">{chosen.length===0?<p>下の文章を順番にタップしてください。</p>:chosen.map((i,n)=><button key={i} disabled={result!==null} onClick={()=>setChosen(prev=>prev.filter(x=>x!==i))}><span>{n+1}</span>{q.lines[i]}<span aria-hidden="true">×</span></button>)}</div><div className="activity-options">{order.filter(i=>!chosen.includes(i)).map(i=><button key={i} disabled={result!==null} onClick={()=>setChosen(v=>v.includes(i)?v:[...v,i])}>{q.lines[i]}</button>)}</div>{result===null&&<div className="activity-actions activity-dock"><button className="btn" disabled={!chosen.length} onClick={()=>setChosen([])}>やり直す</button><button className="btn primary" disabled={chosen.length!==q.lines.length} onClick={()=>submit(chosen.every((x,i)=>x===i))}>答え合わせ</button></div>}</>}
  {q.mode==='error'&&<div className="activity-options">{q.lines.map((line,i)=><button key={i} disabled={result!==null} className={result!==null&&i===q.bad?'activity-correct':result!==null&&i===errorChoice?'activity-wrong':''} onClick={()=>{setErrorChoice(i);submit(i===q.bad)}}>{line}</button>)}</div>}
- {q.mode==='card'&&<><button className="flip-card" disabled={flipped} onClick={()=>setFlipped(true)}>{flipped?<><strong>{q.meaning}</strong><small>{q.example}</small></>:<><strong>{q.question}</strong><small>タップして意味を見る</small></>}</button>{flipped&&result===null&&<div className="activity-actions"><button className="btn" onClick={()=>submit(false)}>まだ覚えていない</button><button className="btn primary" onClick={()=>submit(true)}>思い出せた</button></div>}</>}
- {q.mode==='blank'&&<><div className="blank-template">{q.template}</div><form onSubmit={e=>{e.preventDefault();if(input.trim())submit(q.accepted.some(x=>normalizeBlank(x)===normalizeBlank(input)))}}><label className="blank-label">空欄に入る語句<input type="text" value={input} disabled={result!==null} onChange={e=>setInput(e.target.value)} autoComplete="off" spellCheck={false} placeholder="ここに入力"/></label>{result===null&&<button className="btn primary" disabled={!input.trim()}>答え合わせ</button>}</form><p className="skill-note">登録した表現との一致で判定します。別の自然な表現もあり得ます。</p></>}
- {result!==null&&<div className={'activity-result '+(result?'right':'wrong')} role="status"><strong>{q.mode==='card'?(result?'覚えていた':'復習しよう'):result?'正解！':q.mode==='blank'?'登録解答と一致しません':'不正解・解説を確認'}</strong><p className="activity-answer">{answer}</p><p>{q.explanation}</p>{failed&&<p>履歴を保存できませんでした。</p>}<div className="activity-actions">{result&&q.mode!=='card'&&options.auto&&!paused&&!failed&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={saving} onClick={advance}>{saving?'保存中…':'次へ →'}</button></div></div>}
+ {q.mode==='card'&&<><button className="flip-card" aria-pressed={flipped} disabled={result!==null} onClick={()=>setFlipped(v=>!v)}>{flipped?<><strong>{q.meaning}</strong><small>{q.example}</small></>:<><strong>{q.question}</strong><small>タップして意味を見る</small></>}</button>{flipped&&result===null&&<div className="activity-actions activity-dock"><button className="btn" onClick={()=>submit(false)}>まだ覚えていない</button><button className="btn primary" onClick={()=>submit(true)}>思い出せた</button></div>}</>}
+ {q.mode==='blank'&&<><div className="blank-template">{q.template}</div><form onSubmit={e=>{e.preventDefault();if(!composing.current&&input.trim())submit(q.accepted.some(x=>normalizeBlank(x)===normalizeBlank(input)))}}><label className="blank-label">空欄に入る語句<input type="text" value={input} disabled={result!==null} onChange={e=>setInput(e.target.value)} onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||composing.current))e.preventDefault()}} enterKeyHint="done" autoComplete="off" spellCheck={false} placeholder="ここに入力"/></label>{result===null&&<button className="btn primary" disabled={!input.trim()}>答え合わせ</button>}</form><p className="skill-note">登録した表現との一致で判定します。別の自然な表現もあり得ます。</p></>}
+ {result!==null&&<div ref={activityResultRef} className={'activity-result '+(result?'right':'wrong')} role="status"><strong>{q.mode==='card'?(result?'覚えていた':'復習しよう'):result?'正解！':q.mode==='blank'?'登録解答と一致しません':'不正解・解説を確認'}</strong><p className="activity-answer">{answer}</p><p>{q.explanation}</p>{failed&&<p>履歴を保存できませんでした。</p>}<div className="activity-actions activity-dock"><span className={'activity-verdict '+(result?'right':'wrong')}>{q.mode==='card'?(result?'思い出せた':'復習'):result?'✓ 正解！':'解説を確認'}</span>{result&&q.mode!=='card'&&options.auto&&!paused&&!failed&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={saving} onClick={advance}>{saving?'保存中…':'次へ →'}</button></div></div>}
  </article>
 }
 
 function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<void>;openLab:(m:ActivityMode)=>void }) {
-  const [category, setCategory] = useState<CategoryId>('summary')
-  const [index, setIndex] = useState(0)
+  const [lastWriting]=useState(()=>{try{const id=localStorage.getItem('bunshouken-trainer:last-writing:v1');return QUESTIONS.find((q):q is FreeQuestion=>q.kind==='free'&&q.id===id)}catch{return undefined}})
+  const [category, setCategory] = useState<CategoryId>(lastWriting?.category??'summary')
+  const [index, setIndex] = useState(()=>lastWriting?Math.max(0,freeQuestionsByCategory(lastWriting.category).findIndex(q=>q.id===lastWriting.id)):0)
   const pool = useMemo(() => freeQuestionsByCategory(category), [category])
   const q = pool[index]
+  useEffect(()=>{if(q)try{localStorage.setItem('bunshouken-trainer:last-writing:v1',q.id)}catch{/* session only */}},[q])
+  const hasDraft=(id:string)=>{try{return Boolean(localStorage.getItem('bunshouken-trainer:draft:'+id)?.trim())||Boolean((JSON.parse(localStorage.getItem('bunshouken-trainer:draft:'+id+':outline')??'[]') as string[]).some(v=>v.trim()))}catch{return false}}
+  const selectWriting=(id:string)=>{const target=QUESTIONS.find((x):x is FreeQuestion=>x.kind==='free'&&x.id===id);if(!target)return;setCategory(target.category);setIndex(freeQuestionsByCategory(target.category).findIndex(x=>x.id===id));window.scrollTo(0,0)}
 
   return (
     <section>
       <h2>読解・記述演習</h2>
+      <details className="writing-picker"><summary>問題を選ぶ・下書きから再開</summary><div className="writing-question-list">{CATEGORIES.filter(c=>freeQuestionsByCategory(c.id).length>0).map(c=><details key={c.id} open={category===c.id}><summary>{c.label}（{freeQuestionsByCategory(c.id).length}問）</summary>{freeQuestionsByCategory(c.id).map((x,i)=><button key={x.id} className="writing-question-link" aria-current={x.id===q?.id?'true':undefined} onClick={()=>selectWriting(x.id)}><span>{i+1}. {x.question}</span>{hasDraft(x.id)&&<small>下書きあり</small>}</button>)}</details>)}</div></details>
       <div className="writing-ladder"><button className="btn" onClick={()=>openLab('blank')}>STEP 1　穴埋めで準備</button><button className="btn" onClick={()=>openLab('order')}>STEP 2　文章を組み立てる</button><div><strong>STEP 3　構成メモ → 全文を書く</strong><small>以下から記述問題を選んで練習できます。</small></div></div>
       <p className="skill-note">時間制限・自動送りなし。まずは一段落や箇条書きで構成を考え、余裕のあるときに全文を書きましょう。下書きは端末に保存されます。</p>
       <p>
@@ -772,14 +785,14 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
             第{index + 1}問 / 全{pool.length}問 — {categoryLabel(category)}
           </p>
           <FreeCard key={q.id} q={q} onRecord={onRecord} />
-          <div className="free-nav">
-            <button className="btn" disabled={index === 0} onClick={() => setIndex(index - 1)}>
+          <div className="free-nav writing-nav">
+            <button className="btn" disabled={index === 0} onClick={() => {setIndex(index - 1);window.scrollTo(0,0)}}>
               前の問題へ
             </button>
             <button
               className="btn"
               disabled={index + 1 >= pool.length}
-              onClick={() => setIndex(index + 1)}
+              onClick={() => {setIndex(index + 1);window.scrollTo(0,0)}}
             >
               次の問題へ
             </button>
