@@ -587,12 +587,12 @@ export const ACTIVITIES:Activity[]=[
     "lines": [
       "私の目標は毎日読書することだ。",
       "参加者の希望は開始時刻の変更である。",
-      "この装置の特徴は軽量である。",
+      "この装置の特徴は軽く持ち運びやすくしたい。",
       "調査の目的は原因を明らかにすることだ。"
     ],
     "bad": 2,
-    "correction": "この装置の特徴は軽量であることだ。",
-    "explanation": "「特徴は」に対応する名詞相当の述語にする。"
+    "correction": "この装置の特徴は軽く持ち運びやすいことだ。",
+    "explanation": "特徴の説明と、改良したいという希望が混在している。特徴を述べる文に整える。"
   },
   {
     "id": "a048",
@@ -811,7 +811,7 @@ export const ACTIVITIES:Activity[]=[
     "id": "a067",
     "mode": "blank",
     "category": "vocab",
-    "question": "「考えを簡潔に言い表すこと」を意味する二字熟語を入れよう。",
+    "question": "内容を短くまとめることを表す二字熟語を入れよう。",
     "template": "話の要点を短く【　】する。",
     "accepted": [
       "要約",
@@ -937,8 +937,8 @@ export const ACTIVITIES:Activity[]=[
     "id": "a076",
     "mode": "blank",
     "category": "vocab",
-    "question": "慣用句を完成させよう。",
-    "template": "説明を補って、誤解を招く表現に【　】を入れる。",
+    "question": "文章を修正する表現を入れよう。",
+    "template": "誤解を招く表現に【　】を入れて、文章を改善する。",
     "accepted": [
       "修正",
       "しゅうせい",
