@@ -27,6 +27,7 @@ import {
   type Attempt,
 } from './lib/store'
 
+type LabMode=ActivityMode|'mixed'|'due'
 type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review' | 'mock' | 'lab'
 
 const TABS: { id: Tab; label: string }[] = [
@@ -134,8 +135,8 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 }
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
-  const [labMode,setLabMode]=useState<ActivityMode|null>(null)
-  const openLab=(mode:ActivityMode)=>{setLabMode(mode);setEditing(false);setMenuOpen(false);setTab('lab');window.scrollTo(0,0)}
+  const [labMode,setLabMode]=useState<LabMode|null>(null)
+  const openLab=(mode:LabMode)=>{setLabMode(mode);setEditing(false);setMenuOpen(false);setTab('lab');window.scrollTo(0,0)}
   const [feedback,setFeedback]=useState(loadFeedback)
   const [studyPlan,setStudyPlan]=useState(loadStudyPlan)
   const changeStudyPlan=(p:StudyPlan)=>{setStudyPlan(p);try{localStorage.setItem('bunshouken-trainer:study-plan:v1',JSON.stringify(p))}catch{/* session only */}}
@@ -218,7 +219,7 @@ export default function App() {
       </nav>
       <main className="main" id="main-content">
         {tab === 'home' && (
-          <HomeView stats={stats} attempts={attempts} go={go} plan={studyPlan} onPlan={changeStudyPlan}/>
+          <HomeView stats={stats} attempts={attempts} go={go} plan={studyPlan} onPlan={changeStudyPlan} openLab={openLab}/>
         )}
         {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
         {tab === 'mock' && <MockView go={go} onRecord={recordAttempt} />}
@@ -266,8 +267,9 @@ export default function App() {
 function HomeView({
   stats,
   attempts,
-  go,plan,onPlan,
+  go,plan,onPlan,openLab,
 }: {
+  openLab:(mode:LabMode)=>void
   plan:StudyPlan
   onPlan:(p:StudyPlan)=>void
   stats: { total: number; correct: number; rate: number; streak: number; today: number; covered: number }
@@ -276,7 +278,7 @@ function HomeView({
 }) {
   return (
     <section>
-      <div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <div className="play-launch"><div><span className="eyebrow">PLAY & LEARN</span><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める <span aria-hidden="true">→</span></button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div><div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
       <div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
       <div className="quick-launch">
         {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'定着・復習',desc:'復習時期の問題を解く'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
@@ -694,11 +696,11 @@ function FreeCard({
 }
 
 const ACTIVITY_LABELS:Record<ActivityMode,{title:string;desc:string}>={
- order:{title:'文章組み立て',desc:'タップで文を並べる'},error:{title:'誤文発見',desc:'おかしい文を見抜く'},card:{title:'単語カード',desc:'思い出してから裏返す'},blank:{title:'穴埋め記述',desc:'短い答えを入力する'}
+ order:{title:'文章組み立て',desc:'タップで文を並べる'},error:{title:'誤文発見',desc:'おかしい文を見抜く'},card:{title:'単語カード',desc:'思い出してから裏返す'},blank:{title:'穴埋め記述',desc:'短い答えを入力する'},match:{title:'ことばペア',desc:'対応するカードをつなぐ'}
 }
-function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[];onRecord:(a:Attempt)=>Promise<void>;initialMode:ActivityMode|null;go:(t:Tab)=>void;size:number}){
- type LabMode=ActivityMode|'mixed'|'due'
+function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[];onRecord:(a:Attempt)=>Promise<void>;initialMode:LabMode|null;go:(t:Tab)=>void;size:number}){
  const [mode,setMode]=useState<LabMode|null>(initialMode)
+ const [roundSize,setRoundSize]=useState(initialMode==='mixed'||initialMode==='match'?3:size)
  const titleOf=(m:LabMode)=>m==='mixed'?'ミックス練習':m==='due'?'ミニ練習の復習':ACTIVITY_LABELS[m].title
  const latest=latestAttempts(attempts)
  const due=(q:Activity)=>q.mode==='card'?latest.get(q.id)?.correct===false:latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()
@@ -706,7 +708,7 @@ function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[
    const priority=(q:Activity)=>due(q)?0:!latest.has(q.id)?1:2
    const remaining=shuffle(ACTIVITIES.filter(q=>m==='mixed'||m==='due'&&due(q)||q.mode===m)).sort((a,b)=>priority(a)-priority(b)||(latest.get(a.id)?.answeredAt??0)-(latest.get(b.id)?.answeredAt??0))
    const selected:Activity[]=[]
-   while(remaining.length&&selected.length<size){const p=priority(remaining[0]);let i=remaining.findIndex(q=>priority(q)===p&&q.mode!==selected[selected.length-1]?.mode);if(i<0)i=0;selected.push(remaining.splice(i,1)[0])}
+   while(remaining.length&&selected.length<roundSize){const p=priority(remaining[0]);let i=remaining.findIndex(q=>priority(q)===p&&q.mode!==selected[selected.length-1]?.mode);if(i<0)i=0;selected.push(remaining.splice(i,1)[0])}
    return selected
  }
  const [pool,setPool]=useState<Activity[]>(()=>initialMode?makePool(initialMode):[])
@@ -714,9 +716,9 @@ function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[
  const [answers,setAnswers]=useState<boolean[]>([])
  const [ended,setEnded]=useState(false)
  const start=(m:LabMode)=>{setMode(m);setPool(makePool(m));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo(0,0)}
- if(!mode)return <section><h2>ミニ練習</h2><p>短い操作で文章力を練習。正解した内容は日を空けて復習します。</p><div className="lab-feature"><button className="btn primary" onClick={()=>start('mixed')}>ミックス練習を始める（最大{size}問） →</button><button className="btn" onClick={()=>start('due')} disabled={!ACTIVITIES.some(due)}>復習だけ（{ACTIVITIES.filter(due).length}問）</button></div><div className="activity-menu">{(Object.keys(ACTIVITY_LABELS) as ActivityMode[]).map(m=><button key={m} className="launch-card" onClick={()=>start(m)}><span className="activity-symbol" aria-hidden="true">{{order:'↕',error:'✓',card:'あ',blank:'＿'}[m]}</span><span><strong>{ACTIVITY_LABELS[m].title}</strong><small>{ACTIVITY_LABELS[m].desc} · {ACTIVITIES.filter(q=>q.mode===m).length}{m==='card'?'枚':'問'}</small><small>{m==='card'?'自己評価で復習':ACTIVITIES.filter(q=>q.mode===m&&latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()).length+'問が復習時期'}</small></span></button>)}</div><button className="btn" onClick={()=>go('writing')}>全文の記述練習へ</button></section>
+ if(!mode)return <section><h2>ことばの遊び場</h2><p>好きなゲームを選ぼう。時間制限なし、途中で終えてもOK。</p><div className="lab-size" role="group" aria-label="今回のゲーム数">{[3,5,10].map(n=><button key={n} className="btn" aria-pressed={roundSize===n} onClick={()=>setRoundSize(n)}>{n}問</button>)}</div><div className="lab-feature"><button className="btn primary" onClick={()=>start('mixed')}>ミックス練習を始める（最大{roundSize}問） →</button><button className="btn" onClick={()=>start('due')} disabled={!ACTIVITIES.some(due)}>復習だけ（{ACTIVITIES.filter(due).length}問）</button></div><div className="activity-menu">{(Object.keys(ACTIVITY_LABELS) as ActivityMode[]).map(m=><button key={m} className="launch-card" onClick={()=>start(m)}><span className="activity-symbol" aria-hidden="true">{{order:'↕',error:'✓',card:'あ',blank:'＿',match:'⇄'}[m]}</span><span><strong>{ACTIVITY_LABELS[m].title}</strong><small>{ACTIVITY_LABELS[m].desc} · {ACTIVITIES.filter(q=>q.mode===m).length}{m==='card'?'枚':'問'}</small><small>{m==='card'?'自己評価で復習':ACTIVITIES.filter(q=>q.mode===m&&latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()).length+'問が復習時期'}</small></span></button>)}</div><button className="btn" onClick={()=>go('writing')}>全文の記述練習へ</button></section>
  const q=pool[index]
- if(!q||ended)return <section className="finish-panel"><h2>{titleOf(mode)} お疲れさま</h2><p className="big-score">{answers.filter(Boolean).length} / {answers.length} {mode==='card'?'枚思い出せた':mode==='mixed'||mode==='due'?'問・枚できた':'問正解'}</p><RoundProgress answers={answers} total={answers.length}/><details className="answer-review"><summary>今回の内容を振り返る</summary>{pool.slice(0,answers.length).map((x,i)=><article className="review-detail" key={x.id}><strong>{answers[i]?'✓':'×'} {x.question}</strong><p>{x.mode==='order'?x.lines.join(' → '):x.mode==='error'?x.correction:x.mode==='card'?x.meaning:x.accepted.join('／')}</p><p>{x.explanation}</p></article>)}</details><button className="btn primary" onClick={()=>setMode(null)}>練習を選ぶ</button><button className="btn" onClick={()=>start(mode)} disabled={mode==='due'&&!ACTIVITIES.some(due)}>もう一度</button><button className="btn" onClick={()=>go('home')}>ホームへ</button></section>
+ if(!q||ended)return <section className="finish-panel"><h2>{titleOf(mode)} お疲れさま</h2><p className="big-score">{answers.filter(Boolean).length} / {answers.length} {mode==='card'?'枚思い出せた':mode==='mixed'||mode==='due'?'問・枚できた':'問正解'}</p><RoundProgress answers={answers} total={answers.length}/><details className="answer-review"><summary>今回の内容を振り返る</summary>{pool.slice(0,answers.length).map((x,i)=><article className="review-detail" key={x.id}><strong>{answers[i]?'✓':'×'} {x.question}</strong><p>{x.mode==='order'?x.lines.join(' → '):x.mode==='error'?x.correction:x.mode==='card'?x.meaning:x.mode==='match'?x.pairs.map(p=>p.left+'＝'+p.right).join('／'):x.accepted.join('／')}</p><p>{x.explanation}</p></article>)}</details><button className="btn primary" onClick={()=>setMode(null)}>練習を選ぶ</button><button className="btn" onClick={()=>start(mode)} disabled={mode==='due'&&!ACTIVITIES.some(due)}>もう一度</button><button className="btn" onClick={()=>go('home')}>ホームへ</button></section>
  return <section><div className="session-strip"><div className="session-head"><h2>{titleOf(mode)}</h2><span className="session-count">{index+1}/{pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/></div><p className="lab-mode-label">{ACTIVITY_LABELS[q.mode].title}</p>{q.mode!=='card'&&<p className="skill-note">現在の定着レベル {masteryFor(attempts,q.id).level} / 3</p>}<ActivityCard key={q.id} q={q} onRecord={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now(),...(q.mode==='card'?{selfScore:{checked:correct?1:0,total:1}}:{})})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo(0,0)}}>ここで終える・結果を見る</button></section>
 }
 function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Promise<void>;onNext:()=>void}){
@@ -727,6 +729,13 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
  const [errorOrder]=useState(()=>q.mode==='error'?shuffle(q.lines.map((_,i)=>i)):[])
  const [input,setInput]=useState('')
  const [flipped,setFlipped]=useState(false)
+ const [matchLeftOrder]=useState(()=>q.mode==='match'?shuffle(q.pairs.map((_,i)=>i)):[])
+ const [matchRightOrder]=useState(()=>q.mode==='match'?shuffle(q.pairs.map((_,i)=>i)):[])
+ const [matchSelected,setMatchSelected]=useState<number|null>(null)
+ const [matchDone,setMatchDone]=useState<number[]>([])
+ const [matchMiss,setMatchMiss]=useState(0)
+ const [matchMessage,setMatchMessage]=useState('左のカードを選ぼう。')
+ const matchRef=useRef<{selected:number|null;done:number[];miss:number}>({selected:null,done:[],miss:0})
  const composing=useRef(false)
  const activityResultRef=useRef<HTMLDivElement>(null)
  const [result,setResult]=useState<boolean|null>(null)
@@ -738,13 +747,16 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
  useEffect(()=>{if(result!==true||q.mode==='card'||saving||failed||paused||!options.auto||document.hidden)return;const t=window.setTimeout(()=>{if(!document.hidden&&!advanced.current){advanced.current=true;next.current()}},850);const hidden=()=>{if(document.hidden)setPaused(true)};document.addEventListener('visibilitychange',hidden);return()=>{window.clearTimeout(t);document.removeEventListener('visibilitychange',hidden)}},[result,saving,failed,paused,options.auto,q.mode])
  const submit=(correct:boolean)=>{if(lock.current)return;lock.current=true;setResult(correct);setSaving(true);if(q.mode!=='card')playFeedback(correct,options);void onRecord(correct).catch(()=>setFailed(true)).finally(()=>setSaving(false))}
  useEffect(()=>{if(result!==null&&(!result||q.mode==='card'||!options.auto)&&window.matchMedia('(max-width:700px)').matches)activityResultRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[result,options.auto,q.mode])
- const answer=q.mode==='order'?q.lines.join('\n'):q.mode==='error'?q.correction:q.mode==='card'?q.meaning:q.accepted.join('／')
+ const chooseLeft=(i:number)=>{const m=matchRef.current;if(lock.current||m.done.includes(i))return;m.selected=m.selected===i?null:i;setMatchSelected(m.selected);setMatchMessage(m.selected===null?'左のカードを選ぼう。':'対応する右のカードを選ぼう。')}
+ const chooseRight=(i:number)=>{const m=matchRef.current;if(q.mode!=='match'||lock.current||m.selected===null||m.done.includes(i))return;if(m.selected!==i){m.miss++;setMatchMiss(m.miss);setMatchMessage('別のカードを選んでみよう。');playFeedback(false,options);return}m.done=[...m.done,i];m.selected=null;setMatchDone(m.done);setMatchSelected(null);if(m.done.length===q.pairs.length){setMatchMessage('すべてのペアが完成！');submit(m.miss===0)}else{setMatchMessage('ペア完成！ 次のカードを選ぼう。');playFeedback(true,options)}}
+ const answer=q.mode==='order'?q.lines.join('\n'):q.mode==='error'?q.correction:q.mode==='card'?q.meaning:q.mode==='match'?q.pairs.map(p=>p.left+'＝'+p.right).join('\n'):q.accepted.join('／')
  return <article className={'activity-card activity-'+q.mode+(result!==null?' activity-answered':'')}>{q.mode!=='card'&&<p className="question-text">{q.question}</p>}
  {q.mode==='order'&&<><div className="order-counter">選択済み {chosen.length} / {q.lines.length}</div><div className="order-target">{chosen.length===0?<p>下の文章を順番にタップしてください。</p>:chosen.map((i,n)=><button key={i} disabled={result!==null} onClick={()=>setChosen(prev=>prev.filter(x=>x!==i))}><span>{n+1}</span>{q.lines[i]}<span aria-hidden="true">×</span></button>)}</div><div className="activity-options">{order.filter(i=>!chosen.includes(i)).map(i=><button key={i} disabled={result!==null} onClick={()=>setChosen(v=>v.includes(i)?v:[...v,i])}>{q.lines[i]}</button>)}</div>{result===null&&<div className="activity-actions activity-dock"><button className="btn" disabled={!chosen.length} onClick={()=>setChosen([])}>やり直す</button><button className="btn primary" disabled={chosen.length!==q.lines.length} onClick={()=>submit(chosen.every((x,i)=>x===i))}>答え合わせ</button></div>}</>}
  {q.mode==='error'&&<div className="activity-options">{errorOrder.map(i=><button key={i} disabled={result!==null} className={result!==null&&i===q.bad?'activity-correct':result!==null&&i===errorChoice?'activity-wrong':''} onClick={()=>{setErrorChoice(i);submit(i===q.bad)}}>{q.lines[i]}</button>)}</div>}
  {q.mode==='card'&&<><button className="flip-card" aria-pressed={flipped} disabled={result!==null} onClick={()=>setFlipped(v=>!v)}>{flipped?<><strong>{q.meaning}</strong><small>{q.example}</small></>:<><strong>{q.question}</strong><small>タップして意味を見る</small></>}</button>{flipped&&result===null&&<div className="activity-actions activity-dock"><button className="btn" onClick={()=>submit(false)}>まだ覚えていない</button><button className="btn primary" onClick={()=>submit(true)}>思い出せた</button></div>}</>}
+ {q.mode==='match'&&<><div className="match-progress"><strong>{matchDone.length} / {q.pairs.length} ペア完成</strong><small>間違い {matchMiss} 回</small></div><div className="match-status" role="status">{matchMessage}</div><div className="match-board"><div className="match-column">{matchLeftOrder.map(i=><button key={i} aria-pressed={matchSelected===i} disabled={matchDone.includes(i)||result!==null} className={matchDone.includes(i)?'matched':matchSelected===i?'selected':''} onClick={()=>chooseLeft(i)}>{matchDone.includes(i)&&'✓ '}{q.pairs[i].left}</button>)}</div><div className="match-column">{matchRightOrder.map(i=><button key={i} disabled={matchSelected===null||matchDone.includes(i)||result!==null} className={matchDone.includes(i)?'matched':''} onClick={()=>chooseRight(i)}>{matchDone.includes(i)&&'✓ '}{q.pairs[i].right}</button>)}</div></div><p className="skill-note">何度でも選び直せます。全ペアを最初から正しく結べば習熟度に正答として記録します。</p></>}
  {q.mode==='blank'&&<><div className="blank-template">{q.template}</div><form onSubmit={e=>{e.preventDefault();if(!composing.current&&input.trim())submit(q.accepted.some(x=>normalizeBlank(x)===normalizeBlank(input)))}}><label className="blank-label">空欄に入る語句<input type="text" value={input} disabled={result!==null} onChange={e=>setInput(e.target.value)} onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false}} onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||composing.current))e.preventDefault()}} enterKeyHint="done" autoComplete="off" spellCheck={false} placeholder="ここに入力"/></label>{result===null&&<button className="btn primary" disabled={!input.trim()}>答え合わせ</button>}</form><p className="skill-note">登録した表現との一致で判定します。別の自然な表現もあり得ます。</p></>}
- {result!==null&&<div ref={activityResultRef} className={'activity-result '+(result?'right':'wrong')} role="status"><strong>{q.mode==='card'?(result?'覚えていた':'復習しよう'):result?'正解！':q.mode==='blank'?'登録解答と一致しません':'不正解・解説を確認'}</strong><p className="activity-answer">{answer}</p><p>{q.explanation}</p>{failed&&<p>履歴を保存できませんでした。</p>}<div className="activity-actions activity-dock"><span className={'activity-verdict '+(result?'right':'wrong')}>{q.mode==='card'?(result?'思い出せた':'復習'):result?'✓ 正解！':'解説を確認'}</span>{result&&q.mode!=='card'&&options.auto&&!paused&&!failed&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={saving} onClick={advance}>{saving?'保存中…':'次へ →'}</button></div></div>}
+ {result!==null&&<div ref={activityResultRef} className={'activity-result '+(result?'right':'wrong')} role="status"><strong>{q.mode==='card'?(result?'覚えていた':'復習しよう'):result?'正解！':q.mode==='blank'?'登録解答と一致しません':q.mode==='match'?'全ペア完成！ 間違えた組み合わせを復習':'不正解・解説を確認'}</strong><p className="activity-answer">{answer}</p><p>{q.explanation}</p>{failed&&<p>履歴を保存できませんでした。</p>}<div className="activity-actions activity-dock"><span className={'activity-verdict '+(result?'right':'wrong')}>{q.mode==='card'?(result?'思い出せた':'復習'):result?'✓ 正解！':q.mode==='match'?'全ペア完成・要復習':'解説を確認'}</span>{result&&q.mode!=='card'&&options.auto&&!paused&&!failed&&<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>}<button className="btn primary" disabled={saving} onClick={advance}>{saving?'保存中…':'次へ →'}</button></div></div>}
  </article>
 }
 

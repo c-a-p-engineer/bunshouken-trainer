@@ -1,7 +1,7 @@
 import type { CategoryId } from './questions'
-export type ActivityMode='order'|'error'|'card'|'blank'
+export type ActivityMode='order'|'error'|'card'|'blank'|'match'
 type Base={id:string;category:CategoryId;question:string;explanation:string}
-export type Activity = Base & ({mode:'order';lines:string[]} | {mode:'error';lines:string[];bad:number;correction:string} | {mode:'card';meaning:string;example:string} | {mode:'blank';template:string;accepted:string[]})
+export type Activity = Base & ({mode:'order';lines:string[]} | {mode:'error';lines:string[];bad:number;correction:string} | {mode:'card';meaning:string;example:string} | {mode:'blank';template:string;accepted:string[]} | {mode:'match';pairs:{left:string;right:string}[]})
 export const ACTIVITIES:Activity[]=[
   {
     "id": "a001",
@@ -972,5 +972,257 @@ export const ACTIVITIES:Activity[]=[
       "はいじゅ"
     ],
     "explanation": "拝受は受け取ることをへりくだって表す。"
+  },
+  {
+    "id": "a079",
+    "mode": "match",
+    "category": "vocab",
+    "question": "慣用句と意味を結びつけよう。",
+    "pairs": [
+      {
+        "left": "水を差す",
+        "right": "物事の勢いをそぐ"
+      },
+      {
+        "left": "骨を折る",
+        "right": "苦労して努力する"
+      },
+      {
+        "left": "目をつぶる",
+        "right": "承知の上で見逃す"
+      }
+    ],
+    "explanation": "体の部分などを含む慣用句は、文字どおりではなく文脈上の意味を覚える。"
+  },
+  {
+    "id": "a080",
+    "mode": "match",
+    "category": "vocab",
+    "question": "対義語のペアを作ろう。",
+    "pairs": [
+      {
+        "left": "抽象",
+        "right": "具体"
+      },
+      {
+        "left": "主観",
+        "right": "客観"
+      },
+      {
+        "left": "供給",
+        "right": "需要"
+      }
+    ],
+    "explanation": "概念の対比に注目する。"
+  },
+  {
+    "id": "a081",
+    "mode": "match",
+    "category": "vocab",
+    "question": "熟語と意味を結びつけよう。",
+    "pairs": [
+      {
+        "left": "踏襲",
+        "right": "従来の方法を受け継ぐ"
+      },
+      {
+        "left": "刷新",
+        "right": "古いものを改めて新しくする"
+      },
+      {
+        "left": "折衷",
+        "right": "異なる案のよい部分を取り入れる"
+      }
+    ],
+    "explanation": "変更の仕方を表す語を区別する。"
+  },
+  {
+    "id": "a082",
+    "mode": "match",
+    "category": "grammar",
+    "question": "接続語と働きを結びつけよう。",
+    "pairs": [
+      {
+        "left": "したがって",
+        "right": "結果を示す"
+      },
+      {
+        "left": "ところで",
+        "right": "話題を転じる"
+      },
+      {
+        "left": "ただし",
+        "right": "条件や例外を加える"
+      }
+    ],
+    "explanation": "接続語の働きから文の関係を読む。"
+  },
+  {
+    "id": "a083",
+    "mode": "match",
+    "category": "grammar",
+    "question": "動詞と尊敬語を結びつけよう。",
+    "pairs": [
+      {
+        "left": "食べる",
+        "right": "召し上がる"
+      },
+      {
+        "left": "言う",
+        "right": "おっしゃる"
+      },
+      {
+        "left": "見る",
+        "right": "ご覧になる"
+      }
+    ],
+    "explanation": "尊敬語は相手側の行為を高める。"
+  },
+  {
+    "id": "a084",
+    "mode": "match",
+    "category": "grammar",
+    "question": "文末と表現の働きを結びつけよう。",
+    "pairs": [
+      {
+        "left": "〜だろう",
+        "right": "推量"
+      },
+      {
+        "left": "〜なさい",
+        "right": "指示・命令"
+      },
+      {
+        "left": "〜てもよい",
+        "right": "許可"
+      }
+    ],
+    "explanation": "文末表現から書き手の意図を判別する。"
+  },
+  {
+    "id": "a085",
+    "mode": "match",
+    "category": "reading",
+    "question": "文章中の表現と役割を結びつけよう。",
+    "pairs": [
+      {
+        "left": "例えば、夏には…",
+        "right": "具体例"
+      },
+      {
+        "left": "要するに、…",
+        "right": "要点のまとめ"
+      },
+      {
+        "left": "その反面、…",
+        "right": "異なる側面との対比"
+      }
+    ],
+    "explanation": "文脈をつなぐ表現を手がかりに構成を読む。"
+  },
+  {
+    "id": "a086",
+    "mode": "match",
+    "category": "essay",
+    "question": "論説文の要素と役割を結びつけよう。",
+    "pairs": [
+      {
+        "left": "主張",
+        "right": "何を支持するか"
+      },
+      {
+        "left": "論拠",
+        "right": "なぜ支持するか"
+      },
+      {
+        "left": "反論",
+        "right": "異なる意見に応答する"
+      }
+    ],
+    "explanation": "主張・論拠・反論を区別して書く。"
+  },
+  {
+    "id": "a087",
+    "mode": "match",
+    "category": "data",
+    "question": "統計用語と意味を結びつけよう。",
+    "pairs": [
+      {
+        "left": "平均値",
+        "right": "合計を件数で割った値"
+      },
+      {
+        "left": "中央値",
+        "right": "並べた値の中央（偶数なら中央2値の平均）"
+      },
+      {
+        "left": "最頻値",
+        "right": "最も多く現れる値"
+      }
+    ],
+    "explanation": "資料の代表値はそれぞれ異なる性質を持つ。"
+  },
+  {
+    "id": "a088",
+    "mode": "match",
+    "category": "letter",
+    "question": "通信文の要素と役割を結びつけよう。",
+    "pairs": [
+      {
+        "left": "件名",
+        "right": "連絡の用件を示す"
+      },
+      {
+        "left": "宛名",
+        "right": "受取人を示す"
+      },
+      {
+        "left": "署名",
+        "right": "差出人を示す"
+      }
+    ],
+    "explanation": "誰が誰に何を伝えるかを明確にする。"
+  },
+  {
+    "id": "a089",
+    "mode": "match",
+    "category": "summary",
+    "question": "具体例と上位概念を結びつけよう。",
+    "pairs": [
+      {
+        "left": "すずめ・つばめ",
+        "right": "鳥類"
+      },
+      {
+        "left": "杉・松",
+        "right": "針葉樹"
+      },
+      {
+        "left": "砂糖・塩",
+        "right": "調味料"
+      }
+    ],
+    "explanation": "要約では適切な上位語で例をまとめられる。"
+  },
+  {
+    "id": "a090",
+    "mode": "match",
+    "category": "reading",
+    "question": "文章の性質を結びつけよう。",
+    "pairs": [
+      {
+        "left": "昨日の参加者は30人だった。",
+        "right": "事実の記述"
+      },
+      {
+        "left": "参加費を下げるべきだ。",
+        "right": "提案"
+      },
+      {
+        "left": "来月は参加者が増えるかもしれない。",
+        "right": "推測"
+      }
+    ],
+    "explanation": "事実・提案・推測を混同しない。"
   }
 ]

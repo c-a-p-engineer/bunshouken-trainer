@@ -102,7 +102,7 @@ console.log('追加問題の重複検査OK')
 const activitySrc=readFileSync(path.join(__dirname,'..','src','data','activities.ts'),'utf8')
 const activityCode=ts.transpileModule(activitySrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
 const {ACTIVITIES}=await import('data:text/javascript;base64,'+Buffer.from(activityCode).toString('base64'))
-if(ACTIVITIES.length!==78||new Set(ACTIVITIES.map(x=>x.id)).size!==78)throw new Error('ミニ練習の件数・ID異常')
+if(ACTIVITIES.length!==90||new Set(ACTIVITIES.map(x=>x.id)).size!==90)throw new Error('ミニ練習の件数・ID異常')
 for(const q of ACTIVITIES){if(q.mode==='order'&&(q.lines.length<3||new Set(q.lines).size!==q.lines.length))throw new Error(q.id);if(q.mode==='error'&&(!q.lines[q.bad]||!q.correction))throw new Error(q.id);if(q.mode==='blank'&&(!q.template.includes('【　】')||!q.accepted.length))throw new Error(q.id);if(q.mode==='card'&&(!q.meaning||!q.example))throw new Error(q.id)}
 const msrc=readFileSync(path.join(__dirname,'..','src','lib','mastery.ts'),'utf8')
 const mcode=ts.transpileModule(msrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
@@ -110,3 +110,6 @@ const {masteryFor,normalizeBlank}=await import('data:text/javascript;base64,'+Bu
 const d=86400000,id='q001',at=(t,correct=true)=>({questionId:id,correct,answeredAt:t})
 if(masteryFor([at(0),at(1000),at(d),at(2*d)],id).level!==3||masteryFor([at(0),at(1000)],id).level!==1||masteryFor([at(0),at(d),at(2*d,false)],id).level!==0||masteryFor([{...at(0),selfScore:{checked:1,total:1}}],id).level!==0||normalizeBlank(' １７。 ')!=='17')throw new Error('習熟度・穴埋め検証失敗')
 console.log('ミニ練習・習熟度の検証OK')
+
+for(const q of ACTIVITIES.filter(x=>x.mode==='match')){if(q.pairs.length!==3||new Set(q.pairs.map(p=>p.left)).size!==3||new Set(q.pairs.map(p=>p.right)).size!==3||q.pairs.some(p=>!p.left||!p.right))throw new Error('ペア問題異常: '+q.id)}
+console.log('ことばペア検証OK')
