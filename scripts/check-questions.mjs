@@ -102,7 +102,7 @@ console.log('追加問題の重複検査OK')
 const activitySrc=readFileSync(path.join(__dirname,'..','src','data','activities.ts'),'utf8')
 const activityCode=ts.transpileModule(activitySrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
 const {ACTIVITIES}=await import('data:text/javascript;base64,'+Buffer.from(activityCode).toString('base64'))
-if(ACTIVITIES.length!==38||new Set(ACTIVITIES.map(x=>x.id)).size!==38)throw new Error('ミニ練習の件数・ID異常')
+if(ACTIVITIES.length!==78||new Set(ACTIVITIES.map(x=>x.id)).size!==78)throw new Error('ミニ練習の件数・ID異常')
 for(const q of ACTIVITIES){if(q.mode==='order'&&(q.lines.length<3||new Set(q.lines).size!==q.lines.length))throw new Error(q.id);if(q.mode==='error'&&(!q.lines[q.bad]||!q.correction))throw new Error(q.id);if(q.mode==='blank'&&(!q.template.includes('【　】')||!q.accepted.length))throw new Error(q.id);if(q.mode==='card'&&(!q.meaning||!q.example))throw new Error(q.id)}
 const msrc=readFileSync(path.join(__dirname,'..','src','lib','mastery.ts'),'utf8')
 const mcode=ts.transpileModule(msrc,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText

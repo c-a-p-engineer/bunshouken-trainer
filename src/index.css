@@ -664,3 +664,5 @@ progress::-moz-progress-bar { background:#2a9b84; border-radius:99px; }
  .dock-item{font-size:.66rem}
 }
 @media(max-width:360px){.dock-item{font-size:.60rem}.screen-lab .activity-dock{padding-left:8px;padding-right:8px}.screen-lab .activity-dock .btn{font-size:.82rem}.writing-question-link small{font-size:.65rem}}
+
+.lab-feature{display:grid;gap:8px;margin:12px 0}.lab-feature .btn{margin:0;min-height:52px;text-align:left}.lab-mode-label{display:inline-block;font-size:.8rem;font-weight:700;color:#3856c6;background:#e4edff;border-radius:7px;padding:3px 9px;margin:8px 0 0}@media(max-width:700px){.lab-feature .btn{width:100%;font-size:.95rem}}
