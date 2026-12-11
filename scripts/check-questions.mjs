@@ -113,3 +113,15 @@ console.log('ミニ練習・習熟度の検証OK')
 
 for(const q of ACTIVITIES.filter(x=>x.mode==='match')){if(q.pairs.length!==3||new Set(q.pairs.map(p=>p.left)).size!==3||new Set(q.pairs.map(p=>p.right)).size!==3||q.pairs.some(p=>!p.left||!p.right))throw new Error('ペア問題異常: '+q.id)}
 console.log('ことばペア検証OK')
+
+const examSource=readFileSync(path.join(__dirname,'..','src','data','fullMock.ts'),'utf8')
+const examCode=ts.transpileModule(examSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const {FULL_EXAM}=await import('data:text/javascript;base64,'+Buffer.from(examCode).toString('base64'))
+const examUtilSource=readFileSync(path.join(__dirname,'..','src','lib','exam.ts'),'utf8')
+const examUtilCode=ts.transpileModule(examUtilSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const {estimateRows,exactSelection}=await import('data:text/javascript;base64,'+Buffer.from(examUtilCode).toString('base64'))
+const examTasks=FULL_EXAM.flatMap(s=>s.tasks)
+if(examTasks.reduce((n,q)=>n+q.points,0)!==200||FULL_EXAM.reduce((n,s)=>n+s.minutes,0)!==90||new Set(examTasks.map(q=>q.id)).size!==examTasks.length)throw Error('通し模試構成異常')
+for(const q of examTasks){if(q.kind==='writing'&&(estimateRows(q.reference)<q.min||estimateRows(q.reference)>q.max))throw Error('参考答案行数: '+q.id);if(q.kind==='choice'&&(!q.answer.length||new Set(q.answer).size!==q.answer.length||q.answer.some(i=>!q.options[i])))throw Error('選択肢: '+q.id)}
+if(!exactSelection([3,1],[1,3])||exactSelection([1],[1,3])||exactSelection([1,1],[1,3])||estimateRows('')!==0||estimateRows('あ'.repeat(23))!==2)throw Error('模試採点・行数異常')
+console.log('通し模試検証OK')
