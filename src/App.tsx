@@ -267,6 +267,16 @@ export default function App() {
 
 // ================= ホーム =================
 
+function PassPrep({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}){
+ const latest=latestAttempts(attempts)
+ const writingCats:CategoryId[]=['summary','letter','essay']
+ const rows=writingCats.map(category=>({category,completed:QUESTIONS.filter(q=>q.kind==='free'&&q.category===category&&latest.get(q.id)?.selfScore).length}))
+ const [checks,setChecks]=useState<boolean[]>(()=>{try{const x=JSON.parse(localStorage.getItem('bunshouken-trainer:paper-check:v1')??'[]');return [0,1,2].map(i=>x[i]===true)}catch{return [false,false,false]}})
+ const labels=['22字詰めの用紙で要約を練習した','手紙を指定行数・形式で書いた','四段落の論説文を指定行数内で書いた']
+ const change=(i:number,checked:boolean)=>{const next=checks.map((x,j)=>j===i?checked:x);setChecks(next);try{localStorage.setItem('bunshouken-trainer:paper-check:v1',JSON.stringify(next))}catch{/* session only */}}
+ return <section className="pass-prep"><div className="session-head"><h3>合格に向けた実践練習</h3></div><p>遊びで基礎を鍛え、書く力と時間配分を通し模試で確認する。</p><div className="prep-writing">{rows.map(x=><div key={x.category}><strong>{categoryLabel(x.category)}</strong><span>{x.completed}問 自己採点済み</span></div>)}</div><button className="btn primary" onClick={()=>go('fullmock')}>90分通し模試・2セット →</button><details><summary>紙での本番準備チェック</summary>{labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}<p className="skill-note">自己記録です。公式得点・合格率の予測ではありません。</p><a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式問題例・標準解答</a></details></section>
+}
+
 function HomeView({
   stats,
   attempts,
@@ -282,7 +292,7 @@ function HomeView({
   return (
     <section>
       <div className="play-launch"><div><span className="eyebrow">PLAY & LEARN</span><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める <span aria-hidden="true">→</span></button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div><div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
-      <div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
+      <PassPrep attempts={attempts} go={go}/><div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
       <div className="quick-launch">
         {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'定着・復習',desc:'復習時期の問題を解く'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'fullmock',title:'90分通し模試',desc:'記述を含む本番対策'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
       </div>

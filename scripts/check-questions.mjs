@@ -116,7 +116,7 @@ console.log('ことばペア検証OK')
 
 const examSource=readFileSync(path.join(__dirname,'..','src','data','fullMock.ts'),'utf8')
 const examCode=ts.transpileModule(examSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
-const {FULL_EXAM}=await import('data:text/javascript;base64,'+Buffer.from(examCode).toString('base64'))
+const {FULL_EXAM, FULL_EXAM_B}=await import('data:text/javascript;base64,'+Buffer.from(examCode).toString('base64'))
 const examUtilSource=readFileSync(path.join(__dirname,'..','src','lib','exam.ts'),'utf8')
 const examUtilCode=ts.transpileModule(examUtilSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
 const {estimateRows,exactSelection}=await import('data:text/javascript;base64,'+Buffer.from(examUtilCode).toString('base64'))
@@ -125,3 +125,6 @@ if(examTasks.reduce((n,q)=>n+q.points,0)!==200||FULL_EXAM.reduce((n,s)=>n+s.minu
 for(const q of examTasks){if(q.kind==='writing'&&(estimateRows(q.reference)<q.min||estimateRows(q.reference)>q.max))throw Error('参考答案行数: '+q.id);if(q.kind==='choice'&&(!q.answer.length||new Set(q.answer).size!==q.answer.length||q.answer.some(i=>!q.options[i])))throw Error('選択肢: '+q.id)}
 if(!exactSelection([3,1],[1,3])||exactSelection([1],[1,3])||exactSelection([1,1],[1,3])||estimateRows('')!==0||estimateRows('あ'.repeat(23))!==2)throw Error('模試採点・行数異常')
 console.log('通し模試検証OK')
+
+for(const exam of [FULL_EXAM,FULL_EXAM_B]){const qs=exam.flatMap(s=>s.tasks);if(qs.reduce((n,q)=>n+q.points,0)!==200||exam.reduce((n,s)=>n+s.minutes,0)!==90||qs.length!==8||new Set(qs.map(q=>q.id)).size!==8)throw Error('模試セット異常');for(const q of qs){if(q.kind==='writing'&&(estimateRows(q.reference)<q.min||estimateRows(q.reference)>q.max))throw Error(q.id);if(q.kind==='choice'&&(new Set(q.answer).size!==q.answer.length||q.answer.some(i=>!q.options[i])))throw Error(q.id)}}
+console.log('A/B模試検証OK')
