@@ -14,10 +14,11 @@
   "name": "bunshouken-trainer",
   "private": true,
   "scripts": {
-    "build": "npm test && tsc -b && vite build && node scripts/build-offline.mjs",
+    "build": "npm test && tsc -b && vite build && node scripts/build-offline.mjs && npm run test:browser",
     "dev": "vite",
     "preview": "vite preview",
-    "test": "node scripts/check-questions.mjs"
+    "test": "node scripts/check-questions.mjs",
+    "test:browser": "node scripts/smoke-browser.mjs"
   },
   "type": "module",
   "version": "0.1.0"
