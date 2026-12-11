@@ -1,5 +1,6 @@
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import FullMock from './FullMock'
+import FullMock, {GridPreview} from './FullMock'
+import {estimateRows} from './lib/exam'
 import { ACTIVITIES, type Activity, type ActivityMode } from './data/activities'
 import { masteryFor, normalizeBlank } from './lib/mastery'
 import { splitReadingLines } from './lib/reading'
@@ -611,6 +612,8 @@ function FreeCard({
   const writeDraft=(value:string)=>{setText(value);try{localStorage.setItem(draftKey,value);setDraftSaved(true)}catch{setDraftSaved(false)}}
   const limit=q.question.match(/(\d+)\s*[〜～~]\s*(\d+)\s*字/)
   const chars=Array.from(text.replace(/\r?\n/g,'')).length
+  const rows=estimateRows(text)
+  const rowOK=!q.rowLimit||(rows>=q.rowLimit.min&&rows<=q.rowLimit.max)
 
   const toggleCheck = (i: number) => {
     setChecked((prev) => prev.map((v, j) => (j === i ? !v : v)))
@@ -622,7 +625,7 @@ function FreeCard({
     const n = checked.filter(Boolean).length
     try{await onRecord({
       questionId: q.id,
-      correct: n >= Math.ceil(q.rubric.length * 0.7),
+      correct: rowOK && n >= Math.ceil(q.rubric.length * 0.7),
       selfScore: { checked: n, total: q.rubric.length },
       answeredAt: Date.now(),
     })
@@ -659,6 +662,7 @@ function FreeCard({
         aria-label="答案入力欄"
       />
       <p className={'char-count '+(limit&&chars>=Number(limit[1])&&chars<=Number(limit[2])?'within-limit':limit&&chars>Number(limit[2])?'over-limit':'')}>{chars}字{limit?' / 目安 '+limit[1]+'〜'+limit[2]+'字':''}（改行を除く）・{draftSaved?'端末内に下書き保存':'下書き保存不可'}</p>
+      {q.rowLimit&&<div className="writing-row-check"><strong className={rowOK?'within-limit':'over-limit'}>簡易行数 {rows} / {q.rowLimit.min}〜{q.rowLimit.max} 行</strong><p className="skill-note">22字詰めの概算です。句読点の欄外処理・数字の扱いは実際の用紙で確認してください。</p><details><summary>原稿用紙で確認</summary><GridPreview value={text} max={q.rowLimit.max}/></details></div>}
       <div className="free-actions">
         {!saved&&text&&<button className="btn" onClick={()=>{if(window.confirm('この問題の下書きを削除しますか？')){setText('');try{localStorage.removeItem(draftKey)}catch{setDraftSaved(false)}}}}>下書きを削除</button>}
         <button className="btn" onClick={() => {setShowAnswer(v=>!v);if(!showAnswer)requestAnimationFrame(()=>answerPanelRef.current?.scrollIntoView({block:'start',behavior:'auto'}))}}>
@@ -776,16 +780,18 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
 function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<void>;openLab:(m:ActivityMode)=>void }) {
   const [lastWriting]=useState(()=>{try{const id=localStorage.getItem('bunshouken-trainer:last-writing:v1');return QUESTIONS.find((q):q is FreeQuestion=>q.kind==='free'&&q.id===id)}catch{return undefined}})
   const [category, setCategory] = useState<CategoryId>(lastWriting?.category??'summary')
-  const [index, setIndex] = useState(()=>lastWriting?Math.max(0,freeQuestionsByCategory(lastWriting.category).findIndex(q=>q.id===lastWriting.id)):0)
-  const pool = useMemo(() => freeQuestionsByCategory(category), [category])
+  const [formatOnly,setFormatOnly]=useState(!!lastWriting?.rowLimit)
+  const getPool=(cat:CategoryId,format:boolean)=>freeQuestionsByCategory(cat).filter(q=>!format||q.rowLimit)
+  const [index, setIndex] = useState(()=>lastWriting?Math.max(0,getPool(lastWriting.category,!!lastWriting.rowLimit).findIndex(q=>q.id===lastWriting.id)):0)
+  const pool = getPool(category,formatOnly)
   const q = pool[index]
   useEffect(()=>{if(q)try{localStorage.setItem('bunshouken-trainer:last-writing:v1',q.id)}catch{/* session only */}},[q])
   const hasDraft=(id:string)=>{try{return Boolean(localStorage.getItem('bunshouken-trainer:draft:'+id)?.trim())||Boolean((JSON.parse(localStorage.getItem('bunshouken-trainer:draft:'+id+':outline')??'[]') as string[]).some(v=>v.trim()))}catch{return false}}
-  const selectWriting=(id:string)=>{const target=QUESTIONS.find((x):x is FreeQuestion=>x.kind==='free'&&x.id===id);if(!target)return;setCategory(target.category);setIndex(freeQuestionsByCategory(target.category).findIndex(x=>x.id===id));window.scrollTo(0,0)}
+  const selectWriting=(id:string)=>{const target=QUESTIONS.find((x):x is FreeQuestion=>x.kind==='free'&&x.id===id);if(!target)return;setCategory(target.category);const format=!!target.rowLimit;setFormatOnly(format);setIndex(getPool(target.category,format).findIndex(x=>x.id===id));window.scrollTo(0,0)}
 
   return (
     <section>
-      <h2>読解・記述演習</h2>
+      <h2>読解・記述演習</h2><div className="writing-format-switch"><button className="btn" aria-pressed={!formatOnly} onClick={()=>{setFormatOnly(false);setIndex(0)}}>短文・通常練習</button><button className="btn" aria-pressed={formatOnly} onClick={()=>{setFormatOnly(true);setIndex(0)}}>本番行数で練習</button></div>
       <details className="writing-picker"><summary>問題を選ぶ・下書きから再開</summary><div className="writing-question-list">{CATEGORIES.filter(c=>freeQuestionsByCategory(c.id).length>0).map(c=><details key={c.id} open={category===c.id}><summary>{c.label}（{freeQuestionsByCategory(c.id).length}問）</summary>{freeQuestionsByCategory(c.id).map((x,i)=><button key={x.id} className="writing-question-link" aria-current={x.id===q?.id?'true':undefined} onClick={()=>selectWriting(x.id)}><span>{i+1}. {x.question}</span>{hasDraft(x.id)&&<small>下書きあり</small>}</button>)}</details>)}</div></details>
       <div className="writing-ladder"><button className="btn" onClick={()=>openLab('blank')}>STEP 1　穴埋めで準備</button><button className="btn" onClick={()=>openLab('order')}>STEP 2　文章を組み立てる</button><div><strong>STEP 3　構成メモ → 全文を書く</strong><small>以下から記述問題を選んで練習できます。</small></div></div>
       <p className="skill-note">時間制限・自動送りなし。まずは一段落や箇条書きで構成を考え、余裕のあるときに全文を書きましょう。下書きは端末に保存されます。</p>
@@ -801,9 +807,9 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
             setIndex(0)
           }}
         >
-          要約（{freeQuestionsByCategory('summary').length}問）
+          要約（{getPool('summary',formatOnly).length}問）
         </button>
-        <button className={category === 'letter' ? 'btn primary' : 'btn'} onClick={() => {setCategory('letter'); setIndex(0)}}>通信文（{freeQuestionsByCategory('letter').length}問）</button>
+        <button className={category === 'letter' ? 'btn primary' : 'btn'} onClick={() => {setCategory('letter'); setIndex(0)}}>通信文（{getPool('letter',formatOnly).length}問）</button>
         <button
           className={category === 'essay' ? 'btn primary' : 'btn'}
           onClick={() => {
@@ -811,7 +817,7 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
             setIndex(0)
           }}
         >
-          論説文作成（{freeQuestionsByCategory('essay').length}問）
+          論説文作成（{getPool('essay',formatOnly).length}問）
         </button>
       </div>
       {q && (

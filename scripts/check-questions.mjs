@@ -1,7 +1,7 @@
 // 問題データの検証スクリプト
 // src/data/questions.ts を読み込み、以下を確認する：
-// - 問題数がちょうど303問
-// - id が q001〜q303 で重複なし
+// - 問題数がちょうど306問
+// - id が q001〜q306 で重複なし
 // - 選択式は選択肢が4つで、正解インデックスが 0〜3 の範囲内
 // - 自由記述は参考解答・自己採点基準・ChatGPTプロンプトを持つ
 // - カテゴリ別件数が仕様通り
@@ -35,16 +35,16 @@ for (let i = 0; i + 2 < blocks.length; i += 3) {
   questions.push({ kind, id, cat, diff, options: options.length, answer, hasRef, hasRubric, hasPrompt, body })
 }
 
-check(questions.length === 303, `問題数が303問ではありません: ${questions.length}問`)
+check(questions.length === 306, `問題数が306問ではありません: ${questions.length}問`)
 
 const ids = questions.map((q) => q.id)
 check(new Set(ids).size === ids.length, 'id に重複があります')
 check(
   ids.every((id, i) => id === `q${String(i + 1).padStart(3, '0')}`),
-  'id が q001〜q303 の連番になっていません',
+  'id が q001〜q306 の連番になっていません',
 )
 
-const expected = {"vocab":46,"grammar":50,"reading":69,"data":38,"summary":34,"letter":39,"essay":27}
+const expected = {"vocab":46,"grammar":50,"reading":69,"data":38,"summary":35,"letter":40,"essay":28}
 for (const [cat, n] of Object.entries(expected)) {
   const count = questions.filter((q) => q.cat === cat).length
   check(count === n, `カテゴリ ${cat} の問題数が ${n} 問ではありません: ${count}問`)
@@ -128,3 +128,5 @@ console.log('通し模試検証OK')
 
 for(const exam of [FULL_EXAM,FULL_EXAM_B]){const qs=exam.flatMap(s=>s.tasks);if(qs.reduce((n,q)=>n+q.points,0)!==200||exam.reduce((n,s)=>n+s.minutes,0)!==90||qs.length!==8||new Set(qs.map(q=>q.id)).size!==8)throw Error('模試セット異常');for(const q of qs){if(q.kind==='writing'&&(estimateRows(q.reference)<q.min||estimateRows(q.reference)>q.max))throw Error(q.id);if(q.kind==='choice'&&(new Set(q.answer).size!==q.answer.length||q.answer.some(i=>!q.options[i])))throw Error(q.id)}}
 console.log('A/B模試検証OK')
+
+for(const q of QUESTIONS.filter(q=>q.kind==='free'&&q.rowLimit)){const r=estimateRows(q.referenceAnswer);if(r<q.rowLimit.min||r>q.rowLimit.max)throw Error('記述練習の行数 '+q.id)}

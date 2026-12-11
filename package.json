@@ -1,1 +1,24 @@
-{"dependencies":{"react":"^18.3.1","react-dom":"^18.3.1"},"description":"文章読解・作成能力検定（文章検）2級対策のための無料Web学習アプリ（非公式）","devDependencies":{"@types/react":"^18.3.3","@types/react-dom":"^18.3.0","@vitejs/plugin-react":"^4.3.1","typescript":"^5.5.3","vite":"^5.4.0"},"name":"bunshouken-trainer","private":true,"scripts":{"build":"tsc -b && vite build","dev":"vite","preview":"vite preview","test":"node scripts/check-questions.mjs"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "description": "文章読解・作成能力検定（文章検）2級対策のための無料Web学習アプリ（非公式）",
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "typescript": "^5.5.3",
+    "vite": "^5.4.0"
+  },
+  "name": "bunshouken-trainer",
+  "private": true,
+  "scripts": {
+    "build": "npm test && tsc -b && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "node scripts/check-questions.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
