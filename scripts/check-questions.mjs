@@ -132,3 +132,7 @@ console.log('A/B模試検証OK')
 for(const q of QUESTIONS.filter(q=>q.kind==='free'&&q.rowLimit)){const r=estimateRows(q.referenceAnswer);if(r<q.rowLimit.min||r>q.rowLimit.max)throw Error('記述練習の行数 '+q.id)}
 
 for(const exam of [FULL_EXAM,FULL_EXAM_B]){for(const s of exam){const d=s.data;if(!d)continue;if(d.kind==='bar'&&d.rows.some(x=>!x.label||x.value<0||x.value>100))throw Error('グラフ資料異常');if(d.kind==='table'&&d.rows.some(x=>x.length!==d.headers.length))throw Error('表資料異常')}}
+
+const {writingChecks,rubricEstimate}=await import('data:text/javascript;base64,'+Buffer.from(examUtilCode).toString('base64'))
+const good=writingChecks('　あ\n　い\n　う\n　え',4,4,true)
+if(!good.range||!good.structure||!good.indent||writingChecks('あ',4,4,true).range||rubricEstimate([2,1,0],60)!==30||rubricEstimate([2,-1],50)!==null)throw Error('記述形式・参考評価異常')
