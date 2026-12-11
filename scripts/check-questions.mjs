@@ -136,3 +136,8 @@ for(const exam of [FULL_EXAM,FULL_EXAM_B,FULL_EXAM_C]){for(const s of exam){cons
 const {writingChecks,rubricEstimate}=await import('data:text/javascript;base64,'+Buffer.from(examUtilCode).toString('base64'))
 const good=writingChecks('　あ\n　い\n　う\n　え',4,4,true)
 if(!good.range||!good.structure||!good.indent||writingChecks('あ',4,4,true).range||rubricEstimate([2,1,0],60)!==30||rubricEstimate([2,-1],50)!==null)throw Error('記述形式・参考評価異常')
+
+const backupCode=ts.transpileModule(readFileSync(path.join(__dirname,'..','src','lib','backup.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText
+const {mergeAttempts,parseBackup,backupKey}=await import('data:text/javascript;base64,'+Buffer.from(backupCode).toString('base64'))
+if(mergeAttempts([at(0)],[at(0),at(1)]).length!==2||parseBackup({version:1,attempts:[at(0)]}).attempts.length!==1||!backupKey('bunshouken-trainer:draft:q304:outline')||backupKey('other-site:token'))throw Error('バックアップの回帰検査異常')
+let rejected=false;try{parseBackup({version:2,attempts:[],local:{'other-site:token':'x'}})}catch{rejected=true}if(!rejected)throw Error('不正キーを受理')

@@ -1,4 +1,5 @@
 import OfflineStatus from './OfflineStatus'
+import {collectLocal,parseBackup,mergeAttempts} from './lib/backup'
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import FullMock, {GridPreview} from './FullMock'
 import {estimateRows} from './lib/exam'
@@ -896,36 +897,29 @@ function HistoryView({
     )
   }, [attempts])
 
+  const [busy,setBusy]=useState(false)
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), attempts }, null, 2)], {
-      type: 'application/json',
-    })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'bunshouken-trainer-history.json'
-    a.click()
-    URL.revokeObjectURL(url)
+    try{
+      const blob=new Blob([JSON.stringify({version:2,exportedAt:new Date().toISOString(),attempts,local:collectLocal(localStorage)},null,2)],{type:'application/json'})
+      const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='bunshouken-trainer-backup.json';document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+      setMessage('履歴・下書き・模試答案のバックアップを作成しました。ファイルは安全な場所に保管してください。')
+    }catch{setMessage('バックアップを作成できませんでした。')}
   }
-
-  const importJson = async (file: File) => {
-    try {
-      const parsed: unknown = JSON.parse(await file.text())
-      const list = (parsed as { attempts?: unknown }).attempts
-      if (!Array.isArray(list)) throw new Error('形式が正しくありません')
-      const valid = list.filter(
-        (a): a is Attempt =>
-          a !== null &&
-          typeof a === 'object' &&
-          typeof (a as Attempt).questionId === 'string' &&
-          typeof (a as Attempt).correct === 'boolean' &&
-          typeof (a as Attempt).answeredAt === 'number',
-      )
-      await onImport(valid)
-      setMessage(valid.length + '件の履歴を読み込みました。')
-    } catch {
-      setMessage('読み込みに失敗しました。JSONファイルの形式をご確認ください。')
-    }
+  const importJson=async(file:File)=>{
+    if(busy)return
+    setBusy(true)
+    try{
+      if(file.size>10*1024*1024)throw Error('ファイルが大きすぎます')
+      const data=parseBackup(JSON.parse(await file.text()))
+      const merged=mergeAttempts(attempts,data.attempts)
+      const entries=Object.entries(data.local)
+      const conflicts=entries.filter(([k,v])=>localStorage.getItem(k)!==null&&localStorage.getItem(k)!==v)
+      if(!window.confirm(`履歴 ${merged.length-attempts.length}件を追加し、未保存の答案・下書きを復元します。現在の答案 ${conflicts.length}件は上書きしません。よろしいですか？`))return
+      await onImport(merged)
+      let restored=0,failed=0
+      for(const [key,value] of entries){try{if(localStorage.getItem(key)===null){localStorage.setItem(key,value);restored++}}catch{failed++}}
+      setMessage(`履歴 ${merged.length-attempts.length}件を追加、答案等 ${restored}件を復元しました。既存との競合 ${conflicts.length}件は保持。`+(failed?` ${failed}件は保存できませんでした。`:''))
+    }catch(e){setMessage('読み込みに失敗しました。'+(e instanceof Error?e.message:'形式を確認してください。'))}finally{setBusy(false)}
   }
 
   return (
@@ -976,13 +970,13 @@ function HistoryView({
       )}
 
       <h3>履歴データの管理</h3>
-      <p>学習履歴は端末内にのみ保存され、外部へ送信されることはありません。JSONファイルとして書き出し・読み込みができます。</p>
+      <p>学習履歴は端末内にのみ保存され、外部へ送信されることはありません。JSONで履歴・記述下書き・模試答案をバックアップできます。読み込みは追記方式で、既存の答案は上書きしません。</p>
       <div className="free-actions">
-        <button className="btn" onClick={exportJson}>
-          履歴をJSONで書き出す
+        <button className="btn" disabled={busy} onClick={exportJson}>
+          学習データをバックアップ
         </button>
-        <button className="btn" onClick={() => fileRef.current?.click()}>
-          履歴をJSONから読み込む
+        <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+          バックアップを読み込む
         </button>
         <input
           ref={fileRef}
@@ -996,7 +990,7 @@ function HistoryView({
           }}
         />
         <button
-          className="btn danger"
+          className="btn danger" disabled={busy}
           onClick={async () => {
             if (window.confirm('学習履歴をすべて削除しますか？')) {
               await onClear()
@@ -1049,7 +1043,7 @@ function SettingsView({
       <p>
         学習履歴はお使いの端末内の IndexedDB（利用できない場合は localStorage）にのみ保存され、
         外部サーバーへ送信されることはありません。ブラウザのデータを削除すると履歴も消えます。
-        大切な履歴は「履歴・弱点」タブからJSONで書き出して保管してください。
+        大切な履歴・下書き・模試答案は「履歴・弱点」タブからJSONで書き出して保管してください。
       </p>
       <h3>公式情報</h3>
       <ul>
