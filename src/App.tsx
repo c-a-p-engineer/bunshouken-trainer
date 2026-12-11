@@ -271,11 +271,14 @@ export default function App() {
 function PassPrep({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}){
  const latest=latestAttempts(attempts)
  const writingCats:CategoryId[]=['summary','letter','essay']
- const rows=writingCats.map(category=>({category,completed:QUESTIONS.filter(q=>q.kind==='free'&&q.category===category&&latest.get(q.id)?.selfScore).length}))
+ const rows=writingCats.map(category=>({category,completed:QUESTIONS.filter(q=>q.kind==='free'&&q.category===category&&latest.get(q.id)?.selfScore).length,format:QUESTIONS.some(q=>q.kind==='free'&&q.category===category&&q.rowLimit&&latest.get(q.id)?.selfScore&&latest.get(q.id)?.correct)}))
+ const known=QUESTIONS.filter(q=>q.kind==='choice'&&latest.has(q.id))
+ const due=known.filter(q=>masteryFor(attempts,q.id).due<=Date.now()).length
+ const next=rows.some(x=>!x.format)?{tab:'writing' as const,label:'本番行数の記述を練習',why:'要約・通信文・論説文の指定行数を確認する'}:due?{tab:'review' as const,label:'復習対象 '+due+'問に取り組む',why:'忘れかけた内容を確認する'}:{tab:'fullmock' as const,label:'通し模試で実力を確認',why:'90分で初見の問題を解き、得点と時間配分を確認する'}
  const [checks,setChecks]=useState<boolean[]>(()=>{try{const x=JSON.parse(localStorage.getItem('bunshouken-trainer:paper-check:v1')??'[]');return [0,1,2].map(i=>x[i]===true)}catch{return [false,false,false]}})
  const labels=['22字詰めの用紙で要約を練習した','手紙を指定行数・形式で書いた','四段落の論説文を指定行数内で書いた']
  const change=(i:number,checked:boolean)=>{const next=checks.map((x,j)=>j===i?checked:x);setChecks(next);try{localStorage.setItem('bunshouken-trainer:paper-check:v1',JSON.stringify(next))}catch{/* session only */}}
- return <section className="pass-prep"><div className="session-head"><h3>合格に向けた実践練習</h3></div><p>遊びで基礎を鍛え、書く力と時間配分を通し模試で確認する。</p><div className="prep-writing">{rows.map(x=><div key={x.category}><strong>{categoryLabel(x.category)}</strong><span>{x.completed}問 自己採点済み</span></div>)}</div><button className="btn primary" onClick={()=>go('fullmock')}>90分通し模試・2セット →</button><details><summary>紙での本番準備チェック</summary>{labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}<p className="skill-note">自己記録です。公式得点・合格率の予測ではありません。</p><a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式問題例・標準解答</a></details></section>
+ return <section className="pass-prep"><div className="session-head"><h3>合格に向けた実践練習</h3></div><p>遊びで基礎を鍛え、書く力と時間配分を通し模試で確認する。</p><div className="prep-writing">{rows.map(x=><div key={x.category}><strong>{categoryLabel(x.category)}</strong><span>{x.completed}問 自己採点済み</span><span>{x.format?'本番行数練習済み':'本番行数は要練習'}</span></div>)}</div><div className="prep-next"><small>次のおすすめ</small><button className="btn primary" onClick={()=>go(next.tab)}>{next.label} →</button><small>{next.why}</small></div><button className="btn" onClick={()=>go('fullmock')}>90分通し模試・2セット</button><details><summary>紙での本番準備チェック</summary>{labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}<p className="skill-note">自己記録です。公式得点・合格率の予測ではありません。</p><a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式問題例・標準解答</a></details></section>
 }
 
 function HomeView({

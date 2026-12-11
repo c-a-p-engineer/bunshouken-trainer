@@ -130,3 +130,5 @@ for(const exam of [FULL_EXAM,FULL_EXAM_B]){const qs=exam.flatMap(s=>s.tasks);if(
 console.log('A/B模試検証OK')
 
 for(const q of QUESTIONS.filter(q=>q.kind==='free'&&q.rowLimit)){const r=estimateRows(q.referenceAnswer);if(r<q.rowLimit.min||r>q.rowLimit.max)throw Error('記述練習の行数 '+q.id)}
+
+for(const exam of [FULL_EXAM,FULL_EXAM_B]){for(const s of exam){const d=s.data;if(!d)continue;if(d.kind==='bar'&&d.rows.some(x=>!x.label||x.value<0||x.value>100))throw Error('グラフ資料異常');if(d.kind==='table'&&d.rows.some(x=>x.length!==d.headers.length))throw Error('表資料異常')}}
