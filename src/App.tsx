@@ -141,6 +141,8 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [labMode,setLabMode]=useState<LabMode|null>(null)
+  const [practiceCategory,setPracticeCategory]=useState<CategoryId|null>(null)
+  const openPractice=(category:CategoryId)=>{setPracticeCategory(category);setMenuOpen(false);setEditing(false);setTab('practice');window.scrollTo(0,0)}
   const openLab=(mode:LabMode)=>{setLabMode(mode);setEditing(false);setMenuOpen(false);setTab('lab');window.scrollTo(0,0)}
   const [feedback,setFeedback]=useState(loadFeedback)
   const [studyPlan,setStudyPlan]=useState(loadStudyPlan)
@@ -174,7 +176,7 @@ export default function App() {
     return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => QUESTIONS.some(q => q.id === a.questionId)||ACTIVITIES.some(q=>q.id===a.questionId)).map(a => a.questionId)).size }
   }, [attempts])
 
-  const go = (next: Tab) => { if(next==='lab')setLabMode(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
+  const go = (next: Tab) => { if(next==='lab')setLabMode(null);if(next==='practice')setPracticeCategory(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
@@ -232,13 +234,14 @@ export default function App() {
         {tab === 'quiz' && <QuizView key="quiz" attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
         {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
         {tab === 'lessons' && <LessonsView go={go} />}
-        {tab === 'practice' && <PracticeView onRecord={recordAttempt} attempts={attempts} plan={studyPlan} onPlan={changeStudyPlan}/>}
+        {tab === 'practice' && <PracticeView onRecord={recordAttempt} attempts={attempts} plan={studyPlan} onPlan={changeStudyPlan} initialCategory={practiceCategory}/>}
         {tab === 'writing' && <WritingView onRecord={recordAttempt} openLab={openLab}/>}
         {tab === 'lab' && <ActivityView attempts={attempts} onRecord={recordAttempt} initialMode={labMode} go={go} size={studyPlan.size}/>}
         {tab === 'history' && (
           <HistoryView
             attempts={attempts}
             go={go}
+            openPractice={openPractice}
             onClear={async () => {
               await clearAttempts()
               setAttempts([])
@@ -313,7 +316,7 @@ function HomeView({
         </div>
         <div className="stat-card">
           <span className="stat-num">{stats.rate}%</span>
-          <span className="stat-label">正答率</span>
+          <span className="stat-label">全演習の達成率</span>
         </div>
         <div className="stat-card">
           <span className="stat-num">{stats.streak}日</span>
@@ -572,9 +575,9 @@ function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promis
 
 // ================= カテゴリ演習 =================
 
-function PracticeView({onRecord,attempts,plan,onPlan}:{onRecord:(a:Attempt)=>Promise<void>;attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void}){
-  const [category,setCategory]=useState<CategoryId|null>(null)
-  const [pool,setPool]=useState<ChoiceQuestion[]>([])
+function PracticeView({onRecord,attempts,plan,onPlan,initialCategory}:{onRecord:(a:Attempt)=>Promise<void>;attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void;initialCategory:CategoryId|null}){
+  const [category,setCategory]=useState<CategoryId|null>(initialCategory)
+  const [pool,setPool]=useState<ChoiceQuestion[]>(()=>initialCategory?createStudyPool(attempts,{...plan,style:'mixed'},false,initialCategory):[])
   const [index,setIndex]=useState(0)
   const [answers,setAnswers]=useState<boolean[]>([])
   const [ended,setEnded]=useState(false)
@@ -854,11 +857,13 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
 function HistoryView({
   attempts,
   go,
+  openPractice,
   onClear,
   onImport,
 }: {
   attempts: Attempt[]
   go: (tab: Tab) => void
+  openPractice: (category:CategoryId)=>void
   onClear: () => Promise<void>
   onImport: (list: Attempt[]) => Promise<void>
 }) {
@@ -869,24 +874,12 @@ function HistoryView({
   const correct = attempts.filter((a) => a.correct).length
   const rate = total > 0 ? Math.round((correct / total) * 100) : 0
 
-  const byCategory = useMemo(() => {
-    const map = new Map<CategoryId, { total: number; correct: number }>()
-    for (const a of attempts) {
-      const q = QUESTIONS.find((qq) => qq.id === a.questionId)??ACTIVITIES.find(x=>x.id===a.questionId)
-      if (!q) continue
-      const cur = map.get(q.category) ?? { total: 0, correct: 0 }
-      cur.total += 1
-      if (a.correct) cur.correct += 1
-      map.set(q.category, cur)
-    }
-    return [...map.entries()]
-      .map(([cat, v]) => ({
-        cat,
-        ...v,
-        rate: v.total > 0 ? Math.round((v.correct / v.total) * 100) : 0,
-      }))
-      .sort((a, b) => a.rate - b.rate)
-  }, [attempts])
+  const byCategory=useMemo(()=>{
+    const objective=[...QUESTIONS.filter(q=>q.kind==='choice'),...ACTIVITIES.filter(q=>q.mode!=='card')]
+    const latest=latestAttempts(attempts.filter(a=>!a.selfScore))
+    return CATEGORIES.map(c=>{const pool=objective.filter(q=>q.category===c.id),answered=pool.filter(q=>latest.has(q.id)),correct=answered.filter(q=>latest.get(q.id)?.correct).length,due=answered.filter(q=>masteryFor(attempts,q.id).due<=Date.now()).length;return {cat:c.id,bank:pool.length,total:answered.length,correct,rate:answered.length?Math.round(correct/answered.length*100):null,due}})
+      .sort((a,b)=>a.total<5&&b.total>=5?1:a.total>=5&&b.total<5?-1:(a.rate??101)-(b.rate??101))
+  },[attempts])
 
   const wrong = useMemo(() => {
     const latest = new Map<string, Attempt>()
@@ -932,7 +925,7 @@ function HistoryView({
         </div>
         <div className="stat-card">
           <span className="stat-num">{rate}%</span>
-          <span className="stat-label">正答率</span>
+          <span className="stat-label">全演習の達成率</span>
         </div>
         <div className="stat-card">
           <span className="stat-num">{calcStreak(attempts)}日</span>
@@ -940,18 +933,9 @@ function HistoryView({
         </div>
       </div>
 
-      <h3>カテゴリ別正答率（低い順＝弱点）</h3>
-      {byCategory.length === 0 ? (
-        <p>まだ回答履歴がありません。問題を解くと、ここに弱点分析が表示されます。</p>
-      ) : (
-        <ul className="category-list">
-          {byCategory.map(({ cat, total: t, correct: c, rate: r }) => (
-            <li key={cat}>
-              <strong>{categoryLabel(cat)}</strong>：{c} / {t}問正解（{r}%）
-            </li>
-          ))}
-        </ul>
-      )}
+      <h3>分野別の弱点・学習範囲</h3>
+      <p className="skill-note">選択式と客観採点できるミニ練習の各問題の直近結果のみ。自己採点とカードの自己評価は除外。回答済み5問未満は判断材料不足です。</p>
+      <div className="weakness-list">{byCategory.map(v=><article className="weakness-card" key={v.cat}><div className="weakness-heading"><strong>{categoryLabel(v.cat)}</strong><span>{v.rate===null?'未回答':v.total<5?'参考 '+v.rate+'%':v.rate+'%'}</span></div><progress max={v.bank||1} value={v.total} aria-label={categoryLabel(v.cat)+'の学習範囲'}/><small>{v.total}/{v.bank}問に回答 · 復習時期 {v.due}問{v.total<5?' · 判断材料不足':''}</small><button className="btn" onClick={()=>openPractice(v.cat)}>この分野を練習 →</button></article>)}</div>
 
       <h3>定着・復習</h3>
       <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>復習時期の{wrong.length}問から復習 →</button>
