@@ -127,7 +127,20 @@ function createStudyPool(attempts:Attempt[],plan:StudyPlan,review=false,category
       if(challenge){selected[i]=challenge;break}
     }
   }
-  if(!review) selected.sort((a,b)=>a.difficulty-b.difficulty)
+  if(!review){
+    selected.sort((a,b)=>a.difficulty-b.difficulty)
+    const first=selected[0]
+    if(plan.style==='mixed'&&first&&!isShortQuestion(first)){
+      // A low difficulty tag can still mean a long passage. Keep it in the
+      // round when a short item at the same difficulty can go first.
+      const prior=selected.findIndex(q=>q.difficulty===first.difficulty&&isShortQuestion(q))
+      if(prior>0)[selected[0],selected[prior]]=[selected[prior],selected[0]]
+      else{
+        const warm=remaining.find(q=>q.difficulty===first.difficulty&&isShortQuestion(q)&&!selected.some(x=>x.id===q.id||q.passage&&q.passage===x.passage))
+        if(warm)selected[0]=warm
+      }
+    }
+  }
   return selected
 }
 function StudyPicker({plan,onChange,showStyle=true}:{plan:StudyPlan;onChange:(p:StudyPlan)=>void;showStyle?:boolean}){

@@ -69,7 +69,7 @@ try{
  const shown=await evaluate('document.querySelector(".question-card .question-text").textContent')
  const presented=await evaluate('[...document.querySelectorAll(".question-card button.option")].map(b=>b.getAttribute("aria-label"))')
  const fixture=choices.find(q=>q.question===shown&&q.options.every(o=>presented.includes(o)))
- if(fixture?.difficulty!==1)throw Error('expected an accessible warm-up with no previous record')
+ if(fixture?.difficulty!==1||Array.from((fixture.passage??'')+fixture.question+fixture.options.join('')).length>180)throw Error('expected a short level-one warm-up with no previous record')
  await click('.quiz-example summary')
  await wait('document.querySelector(".quiz-example[open] strong")?.textContent==="例："','example available on demand')
  await click('.quiz-example summary')
