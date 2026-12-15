@@ -1,3 +1,4 @@
+import { buildStudyShareText, summarizeStudyProgress } from './lib/study-progress'
 import OfflineStatus from './OfflineStatus'
 import {collectLocal,parseBackup,mergeAttempts} from './lib/backup'
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -83,7 +84,7 @@ function NavIcon({tab}:{tab:Tab}) {return <svg aria-hidden="true" viewBox="0 0 2
 type StudySize=3|5|10
 type StudyStyle='mixed'|'short'|'new'
 type StudyPlan={size:StudySize;style:StudyStyle}
-function loadStudyPlan():StudyPlan{try{const p=JSON.parse(localStorage.getItem('bunshouken-trainer:study-plan:v1')??'{}');return {size:[3,5,10].includes(p.size)?p.size:5,style:['mixed','short','new'].includes(p.style)?p.style:'mixed'}}catch{return {size:5,style:'mixed'}}}
+function loadStudyPlan():StudyPlan{try{const p=JSON.parse(localStorage.getItem('bunshouken-trainer:study-plan:v1')??'{}');return {size:[3,5,10].includes(p.size)?p.size:3,style:['mixed','short','new'].includes(p.style)?p.style:'mixed'}}catch{return {size:3,style:'mixed'}}}
 function isShortQuestion(q:ChoiceQuestion){return Array.from((q.passage??'')+q.question+q.options.join('')).length<=180}
 function createStudyPool(attempts:Attempt[],plan:StudyPlan,review=false,category?:CategoryId){
   const latest=latestAttempts(attempts)
@@ -262,7 +263,7 @@ export default function App() {
           文章読解・作成能力検定（文章検）は公益財団法人日本漢字能力検定協会が実施する検定です。
           問題はすべてオリジナルです。公式の過去問・問題例の転載はしていません。
         </p>
-        <p>学習データはお使いの端末内にのみ保存され、外部へ送信されることはありません。</p>
+        <p>学習履歴は端末内に保存されます。共有では、ご自身が選んだ集計と公開ページのリンクだけを渡せます。</p>
         <a href="https://www.kanken.or.jp/bunshouken/" target="_blank" rel="noreferrer">文章検公式サイト</a>
       </footer>
     </div>
@@ -286,6 +287,74 @@ function PassPrep({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}){
  return <section className="pass-prep"><div className="session-head"><h3>合格に向けた実践練習</h3></div><p>遊びで基礎を鍛え、書く力と時間配分を通し模試で確認する。</p><div className="prep-writing">{rows.map(x=><div key={x.category}><strong>{categoryLabel(x.category)}</strong><span>{x.completed}問 自己採点済み</span><span>{x.format?'本番行数練習済み':'本番行数は要練習'}</span></div>)}</div><div className="prep-next"><small>次のおすすめ</small><button className="btn primary" onClick={()=>go(next.tab)}>{next.label} →</button><small>{next.why}</small></div><button className="btn" onClick={()=>go('fullmock')}>90分通し模試・3セット</button><details><summary>紙での本番準備チェック</summary>{labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}<p className="skill-note">自己記録です。公式得点・合格率の予測ではありません。</p><a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式問題例・標準解答</a></details></section>
 }
 
+function StudyShare({progress}:{progress:ReturnType<typeof summarizeStudyProgress>}) {
+  const [includeStats,setIncludeStats]=useState(false)
+  const [status,setStatus]=useState('')
+  const preview=buildStudyShareText(progress,includeStats)
+  const copy=async()=>{
+    try {
+      if(!navigator.clipboard) throw new Error('clipboard unavailable')
+      await navigator.clipboard.writeText(preview)
+      setStatus('共有文をコピーしました。')
+    }catch{setStatus('コピーできませんでした。共有文を選択してコピーしてください。')}
+  }
+  const share=async()=>{
+    setStatus('')
+    try{await navigator.share({text:preview})}
+    catch(e){if(!(e instanceof DOMException && e.name==='AbortError'))setStatus('共有を開けませんでした。「コピー」をお試しください。')}
+  }
+  return <details className="study-share"><summary>共有内容を確認</summary>
+    <p>自動投稿はしません。答えや点数は共有文に含めません。</p>
+    {progress.weeklyTotal>0&&<label><input type="checkbox" checked={includeStats} onChange={e=>{setIncludeStats(e.target.checked);setStatus('')}}/> 学習回数を含める</label>}
+    <textarea readOnly rows={3} aria-label="共有文のプレビュー" value={preview}/>
+    <div className="route-actions">{typeof navigator.share==='function'&&<button className="btn primary" onClick={()=>{void share()}}>共有する</button>}<button className="btn" onClick={()=>{void copy()}}>コピー</button></div>
+    {status&&<p role="status">{status}</p>}
+  </details>
+}
+
+function StudyRoute({attempts,plan,onPlan,go,openLab}:{attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void;go:(t:Tab)=>void;openLab:(mode:LabMode)=>void}) {
+  const now=new Date()
+  const progress=summarizeStudyProgress(attempts,now)
+  const latest=latestAttempts(attempts)
+  const isDue=(id:string)=>latest.has(id)&&masteryFor(attempts,id).due<=now.getTime()
+  const choiceDue=QUESTIONS.filter(q=>q.kind==='choice'&&isDue(q.id)).length
+  const labDue=ACTIVITIES.filter(q=>q.mode==='card'?latest.get(q.id)?.correct===false:isDue(q.id)).length
+  const canDraw=QUESTIONS.some(q=>q.kind==='choice'&&(plan.style!=='new'||!latest.has(q.id))&&(plan.style!=='short'||isShortQuestion(q)))
+  return <>
+    <section className="study-route" aria-labelledby="study-route-title">
+      <div className="study-route-main">
+        <span className="eyebrow">今日の学習ルート</span>
+        <h2 id="study-route-title">{choiceDue+labDue?'思い出して、定着。':'まずは、小さな1セット。'}</h2>
+        <p>{choiceDue+labDue?'復習の時期が来た問題から。余裕があれば新しい問題へ。':'短いセットで始めよう。終わったら、答えと解説で振り返り。'}</p>
+        <div className="route-actions">
+          {choiceDue>0&&<button className="btn primary" onClick={()=>go('review')}>選択式を復習 · {choiceDue}問 →</button>}
+          {labDue>0&&<button className={'btn '+(choiceDue?'':'primary')} onClick={()=>openLab('due')}>ミニ練習を復習 · {labDue}問・枚 →</button>}
+          <button className={'btn hero-cta '+(choiceDue+labDue?'':'primary')} onClick={()=>go('quiz')} disabled={!canDraw}>{plan.size}問チャレンジ →</button>
+          {!canDraw&&<p>条件に合う問題がありません。下の出題設定で条件を変更できます。</p>}
+        </div>
+        <details className="study-route-settings"><summary>出題設定 · {plan.size}問 · {plan.style==='new'?'未回答のみ':plan.style==='short'?'短文中心':'おまかせ'}</summary><StudyPicker plan={plan} onChange={onPlan}/></details>
+      </div>
+      <div className="study-pulse">
+        <h3>今日の足あと</h3>
+        <div className="pulse-total"><strong>{progress.today}</strong><span>回取り組んだ</span></div>
+        <p>初めて {progress.firstToday}回 ・ 2回目以降 {progress.repeatToday}回</p>
+        <p>直近7日で {progress.activeDays}日 ・ 計{progress.weeklyTotal}回</p>
+        <ol className="week-stamps" aria-label="直近7日間、日ごとの学習回数">
+          {progress.days.map((day,i)=><li key={day.date} data-active={String(day.count>0)} data-today={String(i===6)} aria-current={i===6?'date':undefined}>
+            <small>{i===6?'今日':day.label}</small><strong>{day.count}<span className="study-sr">回</span></strong>
+          </li>)}
+        </ol>
+        <StudyShare progress={progress}/>
+      </div>
+    </section>
+    <ol className="study-flow" aria-label="おすすめの学習の流れ">
+      <li><strong>解く</strong><small>短いセットから</small></li>
+      <li><strong>振り返る</strong><small>答えの根拠を読む</small></li>
+      <li><strong>思い出す</strong><small>復習時期にもう一度</small></li>
+    </ol>
+  </>
+}
+
 function HomeView({
   stats,
   attempts,
@@ -300,7 +369,8 @@ function HomeView({
 }) {
   return (
     <section>
-      <div className="play-launch"><div><span className="eyebrow">PLAY & LEARN</span><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める <span aria-hidden="true">→</span></button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div><div className="study-hero"><span className="eyebrow">今日の学習</span><h2>今日の一歩から。</h2><p>気分に合わせて、短くも長くも。</p><StudyPicker plan={plan} onChange={onPlan}/><button className="btn hero-cta" onClick={() => go('quiz')}>{plan.size}問チャレンジを始める <span aria-hidden="true">→</span></button><div className="hero-goal"><span>今日の目安：{Math.min(stats.today, 5)} / 5問</span><progress max={5} value={Math.min(stats.today, 5)} aria-label="今日の学習進捗" />{stats.today >= 5 && <span>今日の目標達成。ここで終わっても大丈夫！</span>}</div></div>
+      <StudyRoute attempts={attempts} plan={plan} onPlan={onPlan} go={go} openLab={openLab}/>
+      <div className="play-launch"><div><span className="eyebrow">PLAY & LEARN</span><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める <span aria-hidden="true">→</span></button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div>
       <PassPrep attempts={attempts} go={go}/><OfflineStatus/><div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
       <div className="quick-launch">
         {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'定着・復習',desc:'復習時期の問題を解く'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'fullmock',title:'90分通し模試',desc:'記述を含む本番対策'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
@@ -518,7 +588,7 @@ function QuizView({onRecord,go,attempts,review=false,plan}:{onRecord:(a:Attempt)
   let combo=0;for(let i=answers.length-1;i>=0&&answers[i];i--)combo++
   const title=review?'定着・復習':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':plan.size+'問チャレンジ'
   const restart=()=>{setPool(fresh());setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
-  if(!current||ended)return <section className="finish-panel"><span className="eyebrow">今回の学習</span><h2>{pool.length===0?(review?'復習対象はありません':'条件に合う未回答問題はありません'):ended?'ここまでお疲れさま':title+'完了！'}</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<p>{pool.length===0?'ホームで出題条件を変更できます。':'続けても、今日はここで終えても大丈夫です。'}</p><button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう'+plan.size+'問'}</button>}</section>
+  if(!current||ended)return <section className="finish-panel"><span className="eyebrow">今回の学習</span><h2>{pool.length===0?(review?'復習対象はありません':'条件に合う未回答問題はありません'):ended?'ここまでお疲れさま':title+'完了！'}</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<p>{pool.length===0?'ホームで出題条件を変更できます。':'続けても、今日はここで終えても大丈夫です。'}</p><button className="btn primary" onClick={()=>go('home')}>学習を終える</button>{pool.length>0&&<button className="btn" onClick={restart}>{review?'残りを復習':'もう'+plan.size+'問'}</button>}{answers.length>0&&<StudyShare progress={summarizeStudyProgress(attempts)}/>}</section>
   return <section><div className="session-strip"><div className="session-head"><h2>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><div className="quiz-meta"><span>{categoryLabel(current.category)} · {'★'.repeat(current.difficulty)}</span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div><FeedbackControls compact/><ChoiceCard key={current.id} q={current} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:current.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1===pool.length?'結果を見る':'次の問題へ →'}/><div className="quiz-actions"><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></div></section>
 }
 
@@ -743,7 +813,7 @@ function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[
  const start=(m:LabMode)=>{setMode(m);setPool(makePool(m));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo(0,0)}
  if(!mode)return <section><h2>ことばの遊び場</h2><p>好きなゲームを選ぼう。時間制限なし、途中で終えてもOK。</p><div className="lab-size" role="group" aria-label="今回のゲーム数">{[3,5,10].map(n=><button key={n} className="btn" aria-pressed={roundSize===n} onClick={()=>setRoundSize(n)}>{n}問</button>)}</div><div className="lab-feature"><button className="btn primary" onClick={()=>start('mixed')}>ミックス練習を始める（最大{roundSize}問） →</button><button className="btn" onClick={()=>start('due')} disabled={!ACTIVITIES.some(due)}>復習だけ（{ACTIVITIES.filter(due).length}問）</button></div><div className="activity-menu">{(Object.keys(ACTIVITY_LABELS) as ActivityMode[]).map(m=><button key={m} className="launch-card" onClick={()=>start(m)}><span className="activity-symbol" aria-hidden="true">{{order:'↕',error:'✓',card:'あ',blank:'＿',match:'⇄'}[m]}</span><span><strong>{ACTIVITY_LABELS[m].title}</strong><small>{ACTIVITY_LABELS[m].desc} · {ACTIVITIES.filter(q=>q.mode===m).length}{m==='card'?'枚':'問'}</small><small>{m==='card'?'自己評価で復習':ACTIVITIES.filter(q=>q.mode===m&&latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()).length+'問が復習時期'}</small></span></button>)}</div><button className="btn" onClick={()=>go('writing')}>全文の記述練習へ</button></section>
  const q=pool[index]
- if(!q||ended)return <section className="finish-panel"><h2>{titleOf(mode)} お疲れさま</h2><p className="big-score">{answers.filter(Boolean).length} / {answers.length} {mode==='card'?'枚思い出せた':mode==='mixed'||mode==='due'?'問・枚できた':'問正解'}</p><RoundProgress answers={answers} total={answers.length}/><details className="answer-review"><summary>今回の内容を振り返る</summary>{pool.slice(0,answers.length).map((x,i)=><article className="review-detail" key={x.id}><strong>{answers[i]?'✓':'×'} {x.question}</strong><p>{x.mode==='order'?x.lines.join(' → '):x.mode==='error'?x.correction:x.mode==='card'?x.meaning:x.mode==='match'?x.pairs.map(p=>p.left+'＝'+p.right).join('／'):x.accepted.join('／')}</p><p>{x.explanation}</p></article>)}</details><button className="btn primary" onClick={()=>setMode(null)}>練習を選ぶ</button><button className="btn" onClick={()=>start(mode)} disabled={mode==='due'&&!ACTIVITIES.some(due)}>もう一度</button><button className="btn" onClick={()=>go('home')}>ホームへ</button></section>
+ if(!q||ended)return <section className="finish-panel"><h2>{titleOf(mode)} お疲れさま</h2><p className="big-score">{answers.filter(Boolean).length} / {answers.length} {mode==='card'?'枚思い出せた':mode==='mixed'||mode==='due'?'問・枚できた':'問正解'}</p><RoundProgress answers={answers} total={answers.length}/><details className="answer-review"><summary>今回の内容を振り返る</summary>{pool.slice(0,answers.length).map((x,i)=><article className="review-detail" key={x.id}><strong>{answers[i]?'✓':'×'} {x.question}</strong><p>{x.mode==='order'?x.lines.join(' → '):x.mode==='error'?x.correction:x.mode==='card'?x.meaning:x.mode==='match'?x.pairs.map(p=>p.left+'＝'+p.right).join('／'):x.accepted.join('／')}</p><p>{x.explanation}</p></article>)}</details><button className="btn primary" onClick={()=>setMode(null)}>練習を選ぶ</button><button className="btn" onClick={()=>start(mode)} disabled={mode==='due'&&!ACTIVITIES.some(due)}>もう一度</button><button className="btn" onClick={()=>go('home')}>ホームへ</button>{answers.length>0&&<StudyShare progress={summarizeStudyProgress(attempts)}/>}</section>
  return <section><div className="session-strip"><div className="session-head"><h2>{titleOf(mode)}</h2><span className="session-count">{index+1}/{pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/></div><p className="lab-mode-label">{ACTIVITY_LABELS[q.mode].title}</p>{q.mode!=='card'&&<p className="skill-note">現在の定着レベル {masteryFor(attempts,q.id).level} / 3</p>}<ActivityCard key={q.id} q={q} onRecord={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now(),...(q.mode==='card'?{selfScore:{checked:correct?1:0,total:1}}:{})})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo(0,0)}}>ここで終える・結果を見る</button></section>
 }
 function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Promise<void>;onNext:()=>void}){
