@@ -3,6 +3,11 @@ import {createServer} from 'node:http'
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
+import ts from 'typescript'
+const questionSource = readFileSync(new URL('../src/data/questions.ts', import.meta.url), 'utf8')
+const questionJs = ts.transpileModule(questionSource,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.ESNext}}).outputText
+const {QUESTIONS}=await import('data:text/javascript;base64,'+Buffer.from(questionJs).toString('base64'))
+const choices=QUESTIONS.filter(q=>q.kind==='choice')
 const browser=process.env.CHROME_BIN||['google-chrome','chromium','chromium-browser'].find(b=>spawnSync(b,['--version'],{stdio:'ignore'}).status===0)
 if(!browser){console.log('Browser smoke skipped: Chromium/Chrome not found');process.exit(0)}
 const base='/bunshouken-trainer/',root=path.resolve('dist')
@@ -32,6 +37,7 @@ async function evaluate(expression){const v=await cdp('Runtime.evaluate',{expres
 async function wait(expression,label){for(let i=0;i<80;i++){try{if(await evaluate(expression))return}catch{}await sleep(150)}throw Error('UI timeout: '+label)}
 async function click(selector){await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)throw Error("missing or disabled");e.click();return true})()')}
 async function clickText(selector,fragment){await evaluate('(()=>{const e=[...document.querySelectorAll('+JSON.stringify(selector)+')].find(x=>x.textContent.includes('+JSON.stringify(fragment)+')&&!x.disabled);if(!e)throw Error("missing button");e.click();return true})()')}
+async function chooseOption(text){await evaluate('(()=>{const e=[...document.querySelectorAll(".question-card button.option")].find(b=>b.getAttribute("aria-label")==='+JSON.stringify(text)+'&&!b.disabled);if(!e)throw Error("missing exact answer option");e.click();return true})()')}
 async function width(label){const dimensions=await evaluate('({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth})');if(dimensions.scroll>dimensions.client+1)throw Error(label+' horizontal overflow '+JSON.stringify(dimensions))}
 try{
  const {targetId}=await cdp('Target.createTarget',{url:'about:blank'},false)
@@ -59,8 +65,28 @@ try{
  await click('.match-column:first-child button:not(:disabled)');await wait('!!document.querySelector(".match-column:nth-child(2) button:not(:disabled)")','match selection')
  await click('.match-column:nth-child(2) button:not(:disabled)');await wait('document.querySelector(".match-status")?.textContent.includes("ペア完成")||document.querySelector(".match-status")?.textContent.includes("別のカード")','match feedback')
  await click('.mobile-back');await wait('!!document.querySelector(".play-launch")','back home')
- await click('.hero-cta');await wait('!!document.querySelector(".question-card .option")','quiz');await width('quiz 360px');await click('.question-card .option');await wait('!!document.querySelector(".answer-actions")||!!document.querySelector(".answered-right,.answered-wrong")','quiz result')
+ await click('.hero-cta');await wait('!!document.querySelector(".question-card .option")','quiz');await width('quiz 360px')
+ const shown=await evaluate('document.querySelector(".question-card .question-text").textContent')
+ const presented=await evaluate('[...document.querySelectorAll(".question-card button.option")].map(b=>b.getAttribute("aria-label"))')
+ const fixture=choices.find(q=>q.question===shown&&q.options.every(o=>presented.includes(o)))
+ if(fixture?.difficulty!==1)throw Error('expected an accessible warm-up with no previous record')
+ await click('.quiz-example summary')
+ await wait('document.querySelector(".quiz-example[open] strong")?.textContent==="例："','example available on demand')
+ await click('.quiz-example summary')
+ await chooseOption(fixture.options[(fixture.answer+1)%4]);await wait('!!document.querySelector(".answered-wrong .answer-actions .primary:not(:disabled)")','wrong answer saved before retry')
+ await click('.quiz-actions button');await wait('!!document.querySelector(".recall-next button")','retry action')
+ await width('quiz result 360px')
+ await click('.recall-next button')
+ await wait('document.querySelector(".session-count")?.textContent==="1 / 1"&&document.querySelector(".question-card .question-text")?.textContent==='+JSON.stringify(shown),'only the missed question is retried')
+ await wait('!document.querySelector(".quiz-example")','recall is not interrupted by example')
+ await wait('document.activeElement===document.querySelector(".session-head h2")','keyboard focus follows the changed question')
+ await chooseOption(fixture.options[fixture.answer])
+ await wait('document.querySelector(".finish-panel h2")?.textContent==="解き直し完了！"','correct answer still auto-advances')
+ await wait('!document.querySelector(".recall-next")','correct retry clears the missed-only action')
  await click('.mobile-back');await wait('!!document.querySelector(".home-resume")','home after quiz')
+ await click('.study-route-settings summary');await click('.study-light-entry')
+ await wait('document.querySelector(".session-head h2")?.textContent==="短い基礎問題"&&document.querySelector(".session-count")?.textContent==="1 / 1"','opt-in light question')
+ await click('.mobile-back');await wait('!!document.querySelector(".home-resume")','home after light question')
  await wait('Number(document.querySelector(".pulse-total strong").textContent)>0','saved attempt on progress')
  await click('.study-share summary')
  await click('.study-share input[type=checkbox]')
@@ -76,8 +102,29 @@ try{
  await cdp('Network.enable');await cdp('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0})
  await cdp('Page.reload');await wait('!!document.querySelector(".play-launch")','offline reload')
  await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:720,deviceScaleFactor:2,mobile:true});await width('home 320px')
+ await click('.study-route-settings summary');await width('open study settings 320px')
+ await wait('[...document.querySelectorAll(".study-segment button,.study-light-entry")].every(x=>x.getBoundingClientRect().height>=44)','minimum tap targets in open study settings')
+ await click('.study-route-settings summary')
+ // The browser profile is isolated. Replace only this test's synthetic history.
+ const seeds=choices.filter(q=>q.category==='vocab'&&q.difficulty===1).slice(0,4)
+ const errorsAt2=choices.filter(q=>q.category==='vocab'&&q.difficulty===2).slice(0,2)
+ const now=Date.now()
+ const warm=seeds.map((q,i)=>({questionId:q.id,correct:true,answeredAt:now-20000+i*100}))
+ async function assertAdapted(records,difficulty){
+  await evaluate('new Promise((resolve,reject)=>{const req=indexedDB.open("bunshouken-trainer",1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction("attempts","readwrite"),store=tx.objectStore("attempts");store.clear();for(const a of '+JSON.stringify(records)+')store.add(a);tx.oncomplete=()=>{db.close();resolve(true)};tx.onerror=()=>{db.close();reject(tx.error)}}})')
+  await cdp('Page.reload');await wait('!!document.querySelector(".study-route")','history loaded after injected trial')
+  await clickText('.tabs button','カテゴリ演習');await wait('!!document.querySelector(".category-grid .category-btn")','category study')
+  await clickText('.category-grid .category-btn','語彙');await wait('!!document.querySelector(".question-card .option")','adaptive question')
+  const question=await evaluate('document.querySelector(".question-card .question-text").textContent')
+  const opts=await evaluate('[...document.querySelectorAll(".question-card button.option")].map(b=>b.getAttribute("aria-label"))')
+  const item=choices.find(q=>q.category==='vocab'&&q.question===question&&q.options.every(o=>opts.includes(o)))
+  if(item?.difficulty!==difficulty)throw Error('adaptive difficulty expected '+difficulty+' but saw '+item?.difficulty)
+ }
+ await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false})
+ await assertAdapted(warm,2)
+ await assertAdapted([...warm,...errorsAt2.map((q,i)=>({questionId:q.id,correct:false,answeredAt:now-10000+i*100}))],1)
  if(errors.length)throw Error('Runtime errors: '+errors.join('\n'))
- console.log('Browser smoke OK: mobile 320/360/430, desktop 1280, progress and sharing, pair game, quiz, saved writing, full exam resume, offline reload')
+ console.log('Browser smoke OK: mobile 320/360/430, desktop 1280, progress and sharing, pair game, low-load quiz, adaptive difficulty, targeted retry, saved writing, full exam resume, offline reload')
 }finally{
  try{await cdp('Browser.close',{},false)}catch{}
  chrome.kill();await sleep(300);server.close();rmSync(profile,{recursive:true,force:true})
