@@ -35,6 +35,10 @@ import {
 
 const knownPracticeIds=new Set([...QUESTIONS,...ACTIVITIES].map(q=>q.id))
 
+function CategoryBadge({id}:{id:CategoryId}) {
+  return <span className="category-badge" data-category={id}>{categoryLabel(id)}</span>
+}
+
 type LabMode=ActivityMode|'mixed'|'due'
 type Tab = 'home' | 'diagnostic' | 'quiz' | 'practice' | 'writing' | 'history' | 'settings' | 'lessons' | 'review' | 'mock' | 'lab' | 'fullmock'
 
@@ -494,7 +498,7 @@ function SkillMap({attempts,go,openLab}:{attempts:Attempt[];go:(tab:Tab)=>void;o
     <div className="review-banner"><div><strong>{wrong+dueActivities}問</strong> 復習時期 <small>選択式 {wrong}問・ミニ練習 {dueActivities}問</small><small>定着レベル3：{recovered}問</small></div><div className="mastery-actions"><button className="btn primary" onClick={()=>go('review')}>選択式を復習</button><button className="btn" onClick={()=>dueActivities?openLab('due'):go('lab')}>{dueActivities?'ミニ練習を復習':'ミニ練習へ'}</button></div></div>
     <div className="skills-grid">{CATEGORIES.map(c=>{
       const questions=objective.filter(q=>q.category===c.id), completed=questions.filter(q=>latest.has(q.id)).length, correct=questions.filter(q=>mastery.get(q.id)?.level===3).length
-      return <article key={c.id} className="skill-tile"><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の定着問題数'} /><small>演習済 {completed}問</small></article>
+      return <article key={c.id} className="skill-tile category-tile" data-category={c.id}><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の定着問題数'} /><small>演習済 {completed}問</small></article>
     })}</div><p className="skill-note">定着は24時間以上空けた正答を重ねてレベル3に到達した問題です。選択式・ミニ練習（単語カードを除く）が対象。1・3・7日を目安に復習します。公式合格判定とは別です。</p></section>
 }
 
@@ -509,6 +513,7 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   const lock=useRef(false)
   const advanced=useRef(false)
   const explanationRef=useRef<HTMLDivElement>(null)
+  const responseRef=useRef<HTMLDivElement>(null)
   const questionRef=useRef<HTMLParagraphElement>(null)
   const passageRef=useRef<HTMLDivElement>(null)
   const nextRef=useRef(onNext)
@@ -532,8 +537,18 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
   }
   const auto=correct&&options.auto&&!paused&&status!=='error'
   const showExplanation=answered&&(!correct||!options.auto||paused||status==='error')
-  useEffect(()=>{if(showExplanation&&window.matchMedia('(max-width:700px)').matches)explanationRef.current?.scrollIntoView({block:'nearest',behavior:'auto'})},[showExplanation])
-  return <article className={'question-card '+(answered?(correct?'answered-right':'answered-wrong'):'')}>
+  useEffect(()=>{
+    if(!showExplanation||!window.matchMedia('(max-width:700px)').matches)return
+    const box=responseRef.current
+    if(!box)return
+    const r=box.getBoundingClientRect()
+    const viewport=window.visualViewport
+    if(r.bottom>(viewport?.offsetTop??0)+(viewport?.height??window.innerHeight)-12){
+      // Reveal the feedback and next button as one in-flow block; no fixed footer.
+      box.scrollIntoView({block:'start',behavior:'auto'})
+    }
+  },[showExplanation])
+  return <article className={'question-card '+(answered?(correct?'answered-right':'answered-wrong'):'')} data-category={q.category}>
     {q.passage&&<div ref={passageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>questionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}
     <div className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>passageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p ref={questionRef} className="question-text">{q.question}</p></div>
     <div className="options">{order.map((i,position)=>{
@@ -541,15 +556,28 @@ function ChoiceCard({q,onAnswer,onNext,nextLabel='次の問題へ →'}:{q:Choic
       const cls='option'+(answered?(i===q.answer?' correct':i===selected?' wrong':' dim'):'')
       return <button key={i} className={cls} onClick={()=>choose(i)} disabled={answered} aria-label={answered&&i===q.answer?'正解：'+opt:answered&&i===selected?'選んだ不正解：'+opt:opt}><span className="option-key">{answered&&i===q.answer?'✓':answered&&i===selected?'×':String.fromCharCode(65+position)}</span><span>{opt}</span></button>
     })}</div>
-    {answered&&<><div role="status" className={correct?'result ok answer-feedback':'result ng answer-feedback'}><span className="feedback-mark" aria-hidden="true">{correct?'✓':'×'}</span><div><strong>{correct?'正解！':'不正解'}</strong><div>{correct?(auto?'次の問題へ進みます':'解説を確認できます'):'正解：'+q.options[q.answer]}</div></div></div>
-    {status==='error'&&<p className="result ng">履歴を保存できませんでした。必要なら後で再挑戦してください。</p>}
-    {showExplanation&&<div ref={explanationRef} className="explanation"><h4>解説</h4><p>{q.explanation}</p></div>}
-    <div className={'answer-actions '+(correct?'action-correct':'action-wrong')}><span className="mobile-verdict" aria-hidden="true"><strong>{correct?'✓ 正解！':'× 不正解'}</strong>{auto&&<small>自動で次問へ</small>}</span><div className="answer-action-buttons">{auto?<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>:!correct?<button className="btn" onClick={()=>explanationRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>解説へ</button>:null}<button className="btn primary" disabled={status==='saving'} onClick={advance}>{status==='saving'?'保存中…':nextLabel}</button></div>{auto&&status==='saved'&&<span className="auto-progress" aria-hidden="true"/>}</div></>}
+    {answered&&<>
+      <div ref={responseRef} className="answer-response">
+        <div role="status" className={correct?'result ok answer-feedback':'result ng answer-feedback'}>
+          <span className="feedback-mark" aria-hidden="true">{correct?'✓':'×'}</span>
+          <div><strong>{correct?'正解！':'不正解'}</strong><div>{correct?(auto?'次の問題へ進みます':'解説を確認できます'):'正解：'+q.options[q.answer]}</div></div>
+        </div>
+        {status==='error'&&<p className="result ng">履歴を保存できませんでした。必要なら後で再挑戦してください。</p>}
+        <div className={'answer-actions '+(correct?'action-correct':'action-wrong')}>
+          <div className="answer-action-buttons">
+            {auto?<button className="btn" onClick={()=>setPaused(true)}>解説を読む</button>:showExplanation?<button className="btn" onClick={()=>explanationRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>解説へ ↓</button>:null}
+            <button className="btn primary" disabled={status==='saving'} onClick={advance}>{status==='saving'?'保存中…':nextLabel}</button>
+          </div>
+          {auto&&status==='saved'&&<span className="auto-progress" aria-hidden="true"/>}
+        </div>
+      </div>
+      {showExplanation&&<div ref={explanationRef} className="explanation"><h4>解説</h4><p>{q.explanation}</p></div>}
+    </>}
   </article>
 }
 
 function AnswerReview({questions,answers}:{questions:ChoiceQuestion[];answers:(boolean|null)[]}) {
-  return <details className="answer-review"><summary>全問の解説を振り返る（{answers.length}問）</summary>{questions.slice(0,answers.length).map((q,i)=><article className="review-detail" key={q.id}><strong>{answers[i]===null?'― 未回答':answers[i]?'✓ 正解':'× 不正解'} · {categoryLabel(q.category)}</strong>{q.passage&&<p className="passage">{q.passage}</p>}<p>{q.question}</p><p>正解：{q.options[q.answer]}</p><p>{q.explanation}</p></article>)}</details>
+  return <details className="answer-review"><summary>全問の解説を振り返る（{answers.length}問）</summary>{questions.slice(0,answers.length).map((q,i)=><article className="review-detail" key={q.id}><CategoryBadge id={q.category}/><strong>{answers[i]===null?'― 未回答':answers[i]?'✓ 正解':'× 不正解'}</strong>{q.passage&&<p className="passage">{q.passage}</p>}<p>{q.question}</p><p>正解：{q.options[q.answer]}</p><p>{q.explanation}</p></article>)}</details>
 }
 
 // ================= 実力診断 =================
@@ -623,10 +651,7 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
   const q = questions[index]
   return (
     <section>
-      <h2>実力診断（全10問）</h2>
-      <p>
-        第{index + 1}問 / 全{questions.length}問 — {categoryLabel(q.category)}
-      </p>
+      <div className="session-strip diagnostic-strip"><div className="session-head"><h2>実力診断（全10問）</h2><span className="session-count">{index+1} / {questions.length}</span></div><CategoryBadge id={q.category}/></div>
       <FeedbackControls compact/>
       <ChoiceCard key={q.id} q={q} onAnswer={handleAnswer} onNext={next} nextLabel={index+1<questions.length?'次の問題へ →':'結果を見る'}/>
     </section>
@@ -677,7 +702,7 @@ function QuizView({onRecord,go,attempts,review=false,plan,initialLight=false}:{o
     {answers.length>0&&<><AnswerReview questions={pool} answers={answers}/><StudyShare progress={summarizeStudyProgress(attempts)}/></>}
   </section>
   return <section>
-    <div className="session-strip"><div className="session-head"><h2 ref={focusRef} tabIndex={-1} aria-label={`${title} 第${index+1}問、全${pool.length}問`}>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><div className="quiz-meta"><span>{categoryLabel(current.category)} · <span aria-label={'難易度 ' + current.difficulty}>{'★'.repeat(current.difficulty)}</span></span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div>
+    <div className="session-strip"><div className="session-head"><h2 ref={focusRef} tabIndex={-1} aria-label={`${title} 第${index+1}問、全${pool.length}問`}>{title}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><div className="quiz-meta"><span className="category-meta"><CategoryBadge id={current.category}/><span aria-label={'難易度 ' + current.difficulty}>{'★'.repeat(current.difficulty)}</span></span><span>正解 {score}問</span>{combo>=2&&<strong className="combo" role="status">{combo}連続正解！</strong>}</div></div>
     <details className="quiz-desktop-settings"><summary>演出設定</summary><FeedbackControls compact/></details>
     {!review&&!retry&&<QuizExample key={'example:'+current.id} category={current.category}/>}
     <ChoiceCard key={current.id} q={current} onAnswer={async correct=>{
@@ -754,7 +779,7 @@ function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promis
   if(!pool.length)return <section><h2>ミニ模擬試験</h2><p>6分野から各2問、合計12問。回答中は正解・解説・音・振動を表示せず、提出後に振り返ります。一文表示は開始時にOFFです。公式の模試・合格判定ではありません。記述は別メニューで練習できます。</p><label className="mock-timing"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)}/>15分の制限時間を使う（任意）</label><button className="btn primary" onClick={start}>ミニ模試を開始</button><button className="btn" onClick={()=>go('writing')}>記述練習へ</button><button className="btn" onClick={()=>go('fullmock')}>90分通し模試へ</button></section>
   if(done){const correct=pool.filter(q=>answers[q.id]===q.answer).length;return <section><h2>ミニ模試の結果</h2><p className="big-score">{correct} / {pool.length}問正解</p><p>未回答 {pool.filter(q=>answers[q.id]===undefined).length}問。公式得点には換算していません。</p>{saving&&<p>履歴を保存中</p>}{saveError&&<p className="result ng">一部の履歴を保存できませんでした。</p>}<AnswerReview questions={pool} answers={pool.map(q=>answers[q.id]===undefined?null:answers[q.id]===q.answer)}/><button className="btn primary" disabled={saving} onClick={()=>go('home')}>学習を終える</button><button className="btn" disabled={saving} onClick={()=>setPool([])}>もう一度模試へ</button></section>}
   const q=pool[index]
-  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p>{categoryLabel(q.category)}</p>{q.passage&&<div ref={mockPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>mockQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}<div ref={mockQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>mockPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
+  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p><CategoryBadge id={q.category}/></p>{q.passage&&<div ref={mockPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>mockQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}<div ref={mockQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>mockPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
 }
 
 // ================= カテゴリ演習 =================
@@ -766,10 +791,10 @@ function PracticeView({onRecord,attempts,plan,onPlan,initialCategory}:{onRecord:
   const [answers,setAnswers]=useState<boolean[]>([])
   const [ended,setEnded]=useState(false)
   const pick=(cat:CategoryId)=>{setCategory(cat);setPool(createStudyPool(attempts,{...plan,style:'mixed'},false,cat));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
-  if(!category)return <section><h2>分野別演習</h2><p>好きな分野を選んで短いセットから。</p><StudyPicker plan={plan} onChange={onPlan} showStyle={false}/><div className="category-grid">{CATEGORIES.filter(c=>choiceQuestionsByCategory(c.id).length>0).map(c=>{const all=choiceQuestionsByCategory(c.id),latest=latestAttempts(attempts),done=all.filter(q=>latest.has(q.id)).length;return <button key={c.id} className="btn category-btn" onClick={()=>pick(c.id)}><strong>{c.label}</strong><span className="category-desc">未回答 {all.length-done} / 全{all.length}問</span><progress max={all.length} value={done} aria-label={c.label+'の回答済み数'}/></button>})}</div></section>
+  if(!category)return <section><h2>分野別演習</h2><p>好きな分野を選んで短いセットから。</p><StudyPicker plan={plan} onChange={onPlan} showStyle={false}/><div className="category-grid">{CATEGORIES.filter(c=>choiceQuestionsByCategory(c.id).length>0).map(c=>{const all=choiceQuestionsByCategory(c.id),latest=latestAttempts(attempts),done=all.filter(q=>latest.has(q.id)).length;return <button key={c.id} className="btn category-btn category-tile" data-category={c.id} onClick={()=>pick(c.id)}><strong>{c.label}</strong><span className="category-desc">未回答 {all.length-done} / 全{all.length}問</span><progress max={all.length} value={done} aria-label={c.label+'の回答済み数'}/></button>})}</div></section>
   const q=pool[index]
   if(!q||ended)return <section className="finish-panel"><h2>{categoryLabel(category)}の学習結果</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<button className="btn primary" onClick={()=>setCategory(null)}>分野を選び直す</button><button className="btn" onClick={()=>pick(category)}>同じ分野でもう{plan.size}問</button></section>
-  return <section><div className="session-strip"><div className="session-head"><h2>{categoryLabel(category)}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/></div><FeedbackControls compact/><ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></section>
+  return <section><div className="session-strip"><div className="session-head"><h2>{categoryLabel(category)}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><CategoryBadge id={q.category}/></div><FeedbackControls compact/><ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></section>
 }
 
 // ================= 読解・記述 =================
@@ -993,7 +1018,7 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
       </p>
       <div className="category-grid">
         <button
-          className={category === 'summary' ? 'btn primary' : 'btn'}
+          className={'btn category-tile '+(category==='summary'?'selected-category':'')} data-category="summary" aria-pressed={category==='summary'}
           onClick={() => {
             setCategory('summary')
             setIndex(0)
@@ -1001,9 +1026,9 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
         >
           要約（{getPool('summary',formatOnly).length}問）
         </button>
-        <button className={category === 'letter' ? 'btn primary' : 'btn'} onClick={() => {setCategory('letter'); setIndex(0)}}>通信文（{getPool('letter',formatOnly).length}問）</button>
+        <button className={'btn category-tile '+(category==='letter'?'selected-category':'')} data-category="letter" aria-pressed={category==='letter'} onClick={() => {setCategory('letter'); setIndex(0)}}>通信文（{getPool('letter',formatOnly).length}問）</button>
         <button
-          className={category === 'essay' ? 'btn primary' : 'btn'}
+          className={'btn category-tile '+(category==='essay'?'selected-category':'')} data-category="essay" aria-pressed={category==='essay'}
           onClick={() => {
             setCategory('essay')
             setIndex(0)
