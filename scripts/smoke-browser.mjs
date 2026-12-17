@@ -52,6 +52,12 @@ async function wait(expression,label){for(let i=0;i<80;i++){try{if(await evaluat
 async function click(selector){await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(selector)+');if(!e||e.disabled)throw Error("missing or disabled");e.click();return true})()')}
 async function clickText(selector,fragment){await evaluate('(()=>{const e=[...document.querySelectorAll('+JSON.stringify(selector)+')].find(x=>x.textContent.includes('+JSON.stringify(fragment)+')&&!x.disabled);if(!e)throw Error("missing button");e.click();return true})()')}
 async function chooseOption(text){await evaluate('(()=>{const e=[...document.querySelectorAll(".question-card button.option")].find(b=>b.getAttribute("aria-label")==='+JSON.stringify(text)+'&&!b.disabled);if(!e)throw Error("missing exact answer option");e.click();return true})()')}
+async function capture(name){
+ const dir=process.env.SCREENSHOTS_DIR
+ if(!dir)return
+ const {data}=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
+ mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,name+'.png'),Buffer.from(data,'base64'))
+}
 async function width(label){const dimensions=await evaluate('({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth})');if(dimensions.scroll>dimensions.client+1)throw Error(label+' horizontal overflow '+JSON.stringify(dimensions))}
 try{
  const {targetId}=await cdp('Target.createTarget',{url:'about:blank'},false)
@@ -76,9 +82,9 @@ try{
  await wait(hasRevision('new')+'&&localStorage.getItem("test-preserved-draft")==="答案"','ordinary F5 loads the new HTML and retains local storage')
  indexMode='original'
  await wait('document.querySelectorAll(".week-stamps li").length===7','7 local days')
- await wait('[...document.querySelectorAll(".week-stamps-bar")].length===7&&[...document.querySelectorAll(".week-stamps-bar")].every(e=>e.getBoundingClientRect().height===0)','empty graph does not show false activity')
+ await wait('!document.querySelector(".week-stamps-bar, .week-trend, progress") && document.querySelectorAll(".week-stamps li[data-active=false]").length===7 && document.querySelector(".week-stamps .study-sr").textContent.includes("未学習")','empty calendar shows no fabricated activity')
  await clickText('.mobile-dock button','記録');await wait('document.querySelectorAll(".history-pulse .week-stamps li").length===7','weekly chart on history page')
- await wait('!document.querySelector(".weakness-accuracy progress")','unanswered categories have no fabricated percentage bar')
+ await wait('!document.querySelector(".weakness-accuracy progress, .weakness-coverage progress, .history-pulse .week-trend")','unanswered categories have no fabricated percentage bar')
  await evaluate('(()=>{Object.defineProperty(navigator,"share",{configurable:true,value:async data=>{window._shareText=data.text;throw new DOMException("cancel","AbortError")}});Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window._copied=text}}});return true})()')
  await click('.study-share summary');await width('share 360px')
  await wait('document.querySelector(".study-share textarea").value.includes("https://c-a-p-engineer.github.io/bunshouken-trainer/")&&!document.querySelector(".study-share textarea").value.includes("今日は")','default preview excludes progress')
@@ -88,7 +94,7 @@ try{
  await click('.study-share summary')
  await clickText('.mobile-dock button','ホーム');await wait('!!document.querySelector(".play-launch")','back to study after viewing charts')
  await cdp('Emulation.setDeviceMetricsOverride',{width:430,height:844,deviceScaleFactor:2,mobile:true});await width('home 430px')
- await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});await width('home desktop')
+ await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});await width('home desktop');await capture('home-desktop')
  await wait('document.querySelector(".study-route-main").getBoundingClientRect().right < document.querySelector(".study-pulse").getBoundingClientRect().left','desktop two columns')
  await cdp('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true})
  await click('.study-route-settings summary');await clickText('.study-route-settings button','5問')
@@ -121,9 +127,9 @@ try{
  await wait('document.querySelector(".session-head h2")?.textContent==="短い基礎問題"&&document.querySelector(".session-count")?.textContent==="1 / 1"','opt-in light question')
  await click('.mobile-back');await wait('!!document.querySelector(".home-resume")','home after light question')
  await wait('Number(document.querySelector(".pulse-total strong").textContent)>0','saved attempt on progress')
- await wait('document.querySelector(".week-stamps li[data-today=true] .week-stamps-bar")?.getBoundingClientRect().height>0','answer updates today’s bar')
+ await wait('Number(document.querySelector(".week-stamps li[data-today=true] strong")?.textContent)>0','answer updates today’s calendar')
  await clickText('.mobile-dock button','記録')
- await wait('!!document.querySelector(".weakness-accuracy progress")','answered category has an accuracy bar')
+ await wait('!!document.querySelector(".weakness-accuracy progress, .weakness-coverage progress, .history-pulse .week-trend")','answered category has labeled accuracy and a line trend')
  await width('history chart 360px')
  await click('.study-share summary')
  await click('.study-share input[type=checkbox]')
@@ -158,11 +164,11 @@ try{
  }
  await seedStudyHistory(chartData)
  await cdp('Page.reload');await wait('document.querySelector(".pulse-total strong")?.textContent==="4"','today has four attempts')
- await wait('(()=>{const b=[...document.querySelectorAll(".week-stamps-bar")].map(e=>e.getBoundingClientRect().height);return b.length===7&&b[5]>0&&b[6]>b[5]&&b.slice(0,5).every(n=>n===0)})()','same-scale bars differ for yesterday and today')
+ await wait('(()=>{const b=[...document.querySelectorAll(".week-stamps li strong")].map(e=>Number(e.textContent)||0);return b.length===7&&b[5]>0&&b[6]>b[5]&&b.slice(0,5).every(n=>n===0)})()','calendar counts distinguish yesterday and today')
  await cdp('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:2,mobile:true})
  await evaluate('scrollTo(0,0)')
  const firstFold='[...document.querySelectorAll(".weak-start,.hero-cta,.study-chart-link")].length===3&&[...document.querySelectorAll(".weak-start,.hero-cta,.study-chart-link")].every(e=>{const r=e.getBoundingClientRect(),dock=document.querySelector(".mobile-dock").getBoundingClientRect();return r.height>=44&&r.top>=0&&r.bottom<=dock.top&&e.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))})'
- await wait(firstFold,'all three primary actions visible and hittable at 320×568')
+ await wait(firstFold,'all three primary actions visible and hittable at 320×568');await capture('home-320')
  if(process.env.BUN_SCREENSHOT_DIR){
   mkdirSync(process.env.BUN_SCREENSHOT_DIR,{recursive:true})
   const img=await cdp('Page.captureScreenshot',{format:'png'});writeFileSync(path.join(process.env.BUN_SCREENSHOT_DIR,'study-home-320.png'),Buffer.from(img.data,'base64'))
@@ -173,8 +179,8 @@ try{
  await click('.weak-start')
  await wait('document.querySelector(".session-head h2")?.textContent==="弱点・復習"&&document.querySelector(".question-text")?.textContent==='+JSON.stringify(errorsAt2[0].question),'one tap starts exact wrong question')
  await clickText('.mobile-dock button','記録')
- await wait('!!document.querySelector(".weakness-accuracy progress")','history uses objective latest attempts')
- await width('history chart 320px')
+ await wait('!!document.querySelector(".weakness-accuracy progress, .weakness-coverage progress, .history-pulse .week-trend")','history uses objective latest attempts')
+ await width('history chart 320px');await capture('history-320')
  if(process.env.BUN_SCREENSHOT_DIR){
   await evaluate('document.querySelector(".history-pulse").scrollIntoView({block:"start"})')
   const img=await cdp('Page.captureScreenshot',{format:'png'});writeFileSync(path.join(process.env.BUN_SCREENSHOT_DIR,'study-history-320.png'),Buffer.from(img.data,'base64'))
@@ -182,7 +188,7 @@ try{
  async function assertAdapted(records,difficulty){
   await seedStudyHistory(records)
   await cdp('Page.reload');await wait('!!document.querySelector(".study-route")','history loaded after injected trial')
-  await clickText('.tabs button','カテゴリ演習');await wait('!!document.querySelector(".category-grid .category-btn")','category study')
+  await click('.desktop-menu-btn');await wait('document.querySelectorAll(".grouped-menu section").length===3','grouped desktop menu');await clickText('.grouped-menu button','カテゴリ演習');await wait('!!document.querySelector(".category-grid .category-btn")','category study')
   await clickText('.category-grid .category-btn','語彙');await wait('!!document.querySelector(".question-card .option")','adaptive question')
   const question=await evaluate('document.querySelector(".question-card .question-text").textContent')
   const opts=await evaluate('[...document.querySelectorAll(".question-card button.option")].map(b=>b.getAttribute("aria-label"))')
@@ -195,11 +201,11 @@ try{
  // Reproduce the mobile diagnostic path with a viewport shorter than the reported one.
  await cdp('Emulation.setDeviceMetricsOverride',{width:395,height:520,deviceScaleFactor:2,mobile:true})
  await cdp('Page.reload');await wait('!!document.querySelector(".study-route")','home before mobile diagnostic')
- await clickText('.tabs button','カテゴリ演習')
+ await click('.desktop-menu-btn');await clickText('.grouped-menu button','カテゴリ演習')
  await wait('!!document.querySelector(".category-tile[data-category]")','categorized skill tiles')
  const allCategoryColors=await evaluate('[...document.querySelectorAll(".category-tile[data-category]")].map(e=>[getComputedStyle(e).getPropertyValue("--cat-ink").trim(),e.querySelector("strong")?.textContent])')
  if(allCategoryColors.length!==7||new Set(allCategoryColors.map(c=>c[0])).size!==7||allCategoryColors.some(([color,label])=>!color||!label))throw Error('missing distinct labeled subject colors')
- await clickText('.tabs button','ホーム');await wait('!!document.querySelector(".mobile-menu-btn")','home menu after category check')
+ await clickText('.primary-nav button','ホーム');await wait('!!document.querySelector(".mobile-menu-btn")','home menu after category check')
  await click('.mobile-menu-btn');await clickText('.mobile-menu-panel button','実力診断')
  await wait('!!document.querySelector(".diagnostic-strip .category-badge")&&!!document.querySelector(".question-card button.option")','diagnostic subject badge with question')
  const initialDiagnosticText=await evaluate('document.querySelector(".question-text").textContent')

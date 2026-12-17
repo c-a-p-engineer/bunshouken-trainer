@@ -77,17 +77,21 @@ function latestAttempts(attempts: Attempt[]): Map<string, Attempt> {
   for (const a of attempts) if ((latest.get(a.questionId)?.answeredAt ?? -Infinity) <= a.answeredAt) latest.set(a.questionId, a)
   return latest
 }
-const MOBILE_TABS: {id: Tab; icon: string; label: string}[] = [
-  {id:'home', icon:'⌂', label:'ホーム'}, {id:'quiz', icon:'▶', label:'演習'},
-  {id:'lab', icon:'▦', label:'ミニ練習'}, {id:'writing', icon:'✎', label:'記述'},
-  {id:'review', icon:'↺', label:'復習'}, {id:'history', icon:'▥', label:'記録'},
+const MOBILE_TABS: {id: Tab; label: string}[] = [
+  {id:'home', label:'ホーム'}, {id:'quiz', label:'練習'},
+  {id:'review', label:'復習'}, {id:'history', label:'記録'},
+]
+const MENU_GROUPS: {heading:string; kind:string; ids:Tab[]}[] = [
+  {heading:'練習を選ぶ',kind:'practice',ids:['diagnostic','practice','lab','lessons']},
+  {heading:'本番に備える',kind:'exam',ids:['fullmock','mock','writing']},
+  {heading:'アプリ',kind:'settings',ids:['settings']},
 ]
 const MOBILE_ICONS: Partial<Record<Tab,string>>={
  home:'M3 10l9-7 9 7v10H15v-6H9v6H3z', quiz:'M8 5l12 7-12 7z',
  practice:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  writing:'M4 20l4-1 12-12-3-3L5 16z M14 7l3 3',
  review:'M4 10a8 8 0 1 1 2 8 M4 4v6h6',
- history:'M4 20V12h4v8z M10 20V8h4v12z M16 20V4h4v16z',
+ history:'M4 5h16v14H4z M7 15l4-4 3 2 3-5',
  settings:'M4 7h16 M4 12h16 M4 17h16 M8 5v4 M16 10v4 M10 15v4',
  mock:'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
  diagnostic:'M4 5h16v14H4z M7 15l4-5 3 3 3-4',
@@ -257,7 +261,6 @@ export default function App() {
         {readingScreen&&<ReadingToggle compact/>}
         {focusMode&&tab!=='mock'&&tab!=='fullmock'?<details className="quick-settings"><summary aria-label="演出設定"><NavIcon tab="settings"/></summary><div className="quick-settings-panel"><strong>演出設定</strong><FeedbackControls/></div></details>:!focusMode?<button className="mobile-menu-btn" aria-expanded={menuOpen} aria-controls="mobile-menu-panel" onClick={()=>setMenuOpen(v=>!v)}><NavIcon tab="settings"/>メニュー</button>:null}
       </header>
-      {menuOpen&&!focusMode&&<div className="mobile-menu-panel" id="mobile-menu-panel">{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} onClick={()=>go(t.id)} className="btn"><NavIcon tab={t.id}/>{t.label}</button>)}</div>}
       <header className="header">
         <h1>文章検トレーナー</h1>
         <p className="subtitle">文章検 2級対策・非公式</p>
@@ -271,18 +274,15 @@ export default function App() {
         </p>
       </header>
 
-      <nav className="tabs" aria-label="メニュー">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            className={tab === t.id ? 'tab active' : 'tab'}
-            aria-current={tab === t.id ? 'page' : undefined}
-            onClick={() => go(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
+      <nav className="tabs primary-nav" aria-label="主要メニュー">
+        {MOBILE_TABS.map(t=><button key={t.id} className={tab===t.id?'tab active':'tab'} aria-current={tab===t.id?'page':undefined} onClick={()=>go(t.id)}><NavIcon tab={t.id}/>{t.label}</button>)}
+        <button className="tab desktop-menu-btn" aria-expanded={menuOpen} aria-controls="mobile-menu-panel" onClick={()=>setMenuOpen(v=>!v)}><NavIcon tab="settings"/>{menuOpen?'閉じる':'メニュー'}</button>
       </nav>
+      {menuOpen&&<div className="mobile-menu-panel grouped-menu" id="mobile-menu-panel" onKeyDown={e=>{if(e.key==='Escape'){setMenuOpen(false);const controls=[...document.querySelectorAll<HTMLButtonElement>('[aria-controls="mobile-menu-panel"]')];controls.find(el=>el.getClientRects().length)?.focus()}}}>
+        {MENU_GROUPS.map(group=><section key={group.kind} data-menu-kind={group.kind}><h2>{group.heading}</h2>
+          {group.ids.map(id=><button key={id} onClick={()=>go(id)} aria-current={tab===id?'page':undefined} className="btn"><NavIcon tab={id}/>{TABS.find(t=>t.id===id)?.label}</button>)}
+        </section>)}
+      </div>}
 
       <nav className="mobile-dock" aria-label="スマートフォン用メニュー">
         {MOBILE_TABS.map(t => <button key={t.id} className={tab===t.id?'dock-item active':'dock-item'} aria-current={tab===t.id?'page':undefined} onClick={()=>go(t.id)}><NavIcon tab={t.id}/>{t.label}</button>)}
@@ -386,22 +386,35 @@ function StudyShare({progress}:{progress:ReturnType<typeof summarizeStudyProgres
   </details>
 }
 
-function WeekChart({days}:{days:ReturnType<typeof summarizeStudyProgress>['days']}) {
+function WeekCalendar({days,trend=false}:{days:ReturnType<typeof summarizeStudyProgress>['days'];trend?:boolean}) {
   const maxCount=Math.max(1,...days.map(day=>day.count))
-  return <ol className="week-stamps" aria-label="直近7日間、日ごとの学習回数">
-    {days.map((day,i)=><li key={day.date} data-active={String(day.count>0)} data-today={String(i===6)} aria-current={i===6?'date':undefined}>
-      <strong title={day.count+'回'}>{day.count<1000?day.count:Math.floor(day.count/100)/10+'k'}<span className="study-sr">{day.count>=1000?'（'+day.count+'回）、':'回、'}</span></strong>
-      <span className="week-stamps-track" aria-hidden="true"><span className="week-stamps-bar" style={{height:(day.count/maxCount*100)+'%'}}/></span>
-      <small>{i===6?'今日':day.label}</small>
-    </li>)}
-  </ol>
+  const points=days.map((day,i)=>({x:22+i*46,y:51-41*day.count/maxCount}))
+  return <>
+    {trend&&days.some(d=>d.count>0)&&<svg className="week-trend" viewBox="0 0 320 57" preserveAspectRatio="none" aria-hidden="true">
+      <path className="week-baseline" d="M22 51H298"/>
+      <polyline points={points.map(({x,y})=>x+','+y).join(' ')}/>
+      {points.map(({x,y},i)=><circle key={i} cx={x} cy={y} r={i===6?4:3} data-today={String(i===6)}/>)}
+    </svg>}
+    <ol className="week-stamps" aria-label="直近7日間、日ごとの学習回数">
+      {days.map((day,i)=>{
+        const [y,m,d]=day.date.split('-').map(Number)
+        const weekday='日月火水木金土'[new Date(y,m-1,d,12).getDay()]
+        const detail=`${day.label}（${weekday}） ${day.count?day.count+'回':'未学習'}`
+        return <li key={day.date} data-active={String(day.count>0)} data-today={String(i===6)} aria-current={i===6?'date':undefined} title={detail}>
+          <span className="study-sr">{detail}</span>
+          <small aria-hidden="true">{i===6?'今日':weekday}</small>
+          <strong aria-hidden="true">{day.count?(day.count<1000?day.count:Math.floor(day.count/100)/10+'k'):'—'}</strong>
+        </li>
+      })}
+    </ol>
+  </>
 }
 
 function WeaknessAction({weak,startWeak,hasEvidence,small=false}:{weak:WeaknessPlan|null;startWeak:StartWeak;hasEvidence:boolean;small?:boolean}){
   const label=weak?(weak.reason==='wrong'?'間違えた問題を解き直す':'復習時期の問題を解く'):hasEvidence?'分野を選んで練習':'実力診断を始める'
   const why=weak?categoryLabel(weak.category)+(weak.reason==='wrong'?' · 直近の誤答から':' · 復習のタイミング'):hasEvidence?'いま解き直す問題はありません。':'履歴がまだないので、10問で現在地をチェック。'
-  return <div className={'weakness-action'+(small?' is-small':'')}>
-    <div><span className="route-kicker">優先する練習</span><p>{why}</p></div>
+  return <div className={'weakness-action'+(small?' is-small':'')} data-review={Boolean(weak)}>
+    <div><span className="route-kicker">{weak?'要復習 · 優先する練習':'優先する練習'}</span><p>{why}</p></div>
     <button type="button" className="btn primary weak-start" onClick={()=>startWeak()}>{label} <span aria-hidden="true">→</span></button>
   </div>
 }
@@ -424,7 +437,7 @@ function StudyRoute({attempts,plan,onPlan,go,openLight,weak,startWeak}:{attempts
         <div><h2>学習記録</h2><p className="pulse-total">今日 <strong>{progress.today}</strong>回 <span>・ 7日間 {progress.activeDays}日学習</span></p></div>
         <button type="button" className="btn study-chart-link" onClick={()=>go('history')}>記録を見る <span aria-hidden="true">→</span></button>
       </div>
-      <WeekChart days={progress.days}/>
+      <WeekCalendar days={progress.days}/>
     </div>
   </section>
 }
@@ -726,7 +739,7 @@ function MockView({go,onRecord}:{go:(tab:Tab)=>void;onRecord:(a:Attempt)=>Promis
   if(!pool.length)return <section><h2>ミニ模擬試験</h2><p>6分野から各2問、合計12問。回答中は正解・解説・音・振動を表示せず、提出後に振り返ります。一文表示は開始時にOFFです。公式の模試・合格判定ではありません。記述は別メニューで練習できます。</p><label className="mock-timing"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)}/>15分の制限時間を使う（任意）</label><button className="btn primary" onClick={start}>ミニ模試を開始</button><button className="btn" onClick={()=>go('writing')}>記述練習へ</button><button className="btn" onClick={()=>go('fullmock')}>90分通し模試へ</button></section>
   if(done){const correct=pool.filter(q=>answers[q.id]===q.answer).length;return <section><h2>ミニ模試の結果</h2><p className="big-score">{correct} / {pool.length}問正解</p><p>未回答 {pool.filter(q=>answers[q.id]===undefined).length}問。公式得点には換算していません。</p>{saving&&<p>履歴を保存中</p>}{saveError&&<p className="result ng">一部の履歴を保存できませんでした。</p>}<AnswerReview questions={pool} answers={pool.map(q=>answers[q.id]===undefined?null:answers[q.id]===q.answer)}/><button className="btn primary" disabled={saving} onClick={()=>go('home')}>学習を終える</button><button className="btn" disabled={saving} onClick={()=>setPool([])}>もう一度模試へ</button></section>}
   const q=pool[index]
-  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<progress max={pool.length} value={Object.keys(answers).length} aria-label="回答済み問題数"/><p><CategoryBadge id={q.category}/></p>{q.passage&&<div ref={mockPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>mockQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}<div ref={mockQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>mockPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
+  return <section><div className="session-head"><h2>ミニ模擬試験</h2><span className="session-count">{index+1} / {pool.length}</span></div>{timed&&<p className="mock-time">残り {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')}</p>}<p className="answer-count">回答済み <strong>{Object.keys(answers).length} / {pool.length}問</strong></p><p><CategoryBadge id={q.category}/></p>{q.passage&&<div ref={mockPassageRef} className="passage-anchor"><ReadingPassage text={q.passage} onJump={()=>mockQuestionRef.current?.scrollIntoView({block:'start',behavior:'auto'})}/></div>}<div ref={mockQuestionRef} className="question-heading">{q.passage&&<button className="reading-jump back-to-passage" onClick={()=>mockPassageRef.current?.scrollIntoView({block:'start',behavior:'auto'})}>本文へ ↑</button>}<p className="question-text">{q.question}</p></div><div className="options">{q.options.map((opt,i)=><button key={i} className={'option'+(answers[q.id]===i?' mock-selected':'')} aria-pressed={answers[q.id]===i} onClick={()=>setAnswers(prev=>({...prev,[q.id]:i}))}><span className="option-key">{String.fromCharCode(65+i)}</span><span>{opt}</span></button>)}</div><div className="free-nav"><button className="btn" disabled={index===0} onClick={()=>{setIndex(i=>i-1);window.scrollTo(0,0)}}>前の問題</button><button className="btn primary" disabled={index===pool.length-1} onClick={()=>{setIndex(i=>i+1);window.scrollTo(0,0)}}>次の問題</button></div><div className="mock-jump">{pool.map((x,i)=><button key={x.id} className={'btn'+(answers[x.id]!==undefined?' mock-selected':'')} aria-current={i===index?'step':undefined} aria-label={`第${i+1}問 ${answers[x.id]===undefined?'未回答':'回答済み'}`} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>{i+1}</button>)}</div><button className="btn primary" onClick={()=>{if(window.confirm('回答を提出して結果を表示しますか？'))void submit()}}>提出して結果を見る</button><button className="btn" onClick={()=>{if(window.confirm('模試を終了しますか？ 今回の回答は保存されません。'))go('home')}}>中止</button></section>
 }
 
 // ================= カテゴリ演習 =================
@@ -738,7 +751,7 @@ function PracticeView({onRecord,attempts,plan,onPlan,initialCategory}:{onRecord:
   const [answers,setAnswers]=useState<boolean[]>([])
   const [ended,setEnded]=useState(false)
   const pick=(cat:CategoryId)=>{setCategory(cat);setPool(createStudyPool(attempts,{...plan,style:'mixed'},false,cat));setIndex(0);setAnswers([]);setEnded(false);window.scrollTo({top:0,behavior:'auto'})}
-  if(!category)return <section><h2>分野別演習</h2><p>好きな分野を選んで短いセットから。</p><StudyPicker plan={plan} onChange={onPlan} showStyle={false}/><div className="category-grid">{CATEGORIES.filter(c=>choiceQuestionsByCategory(c.id).length>0).map(c=>{const all=choiceQuestionsByCategory(c.id),latest=latestAttempts(attempts),done=all.filter(q=>latest.has(q.id)).length;return <button key={c.id} className="btn category-btn category-tile" data-category={c.id} onClick={()=>pick(c.id)}><strong>{c.label}</strong><span className="category-desc">未回答 {all.length-done} / 全{all.length}問</span><progress max={all.length} value={done} aria-label={c.label+'の回答済み数'}/></button>})}</div></section>
+  if(!category)return <section><h2>分野別演習</h2><p>好きな分野を選んで短いセットから。</p><StudyPicker plan={plan} onChange={onPlan} showStyle={false}/><div className="category-grid">{CATEGORIES.filter(c=>choiceQuestionsByCategory(c.id).length>0).map(c=>{const all=choiceQuestionsByCategory(c.id),latest=latestAttempts(attempts),done=all.filter(q=>latest.has(q.id)).length;return <button key={c.id} className="btn category-btn category-tile" data-category={c.id} onClick={()=>pick(c.id)}><strong>{c.label}</strong><span className="category-desc">未回答 {all.length-done} / 全{all.length}問</span><small className="category-desc">回答済み {done}問</small></button>})}</div></section>
   const q=pool[index]
   if(!q||ended)return <section className="finish-panel"><h2>{categoryLabel(category)}の学習結果</h2>{answers.length>0&&<><SessionSummary questions={pool} answers={answers}/><AnswerReview questions={pool} answers={answers}/></>}<button className="btn primary" onClick={()=>setCategory(null)}>分野を選び直す</button><button className="btn" onClick={()=>pick(category)}>同じ分野でもう{plan.size}問</button></section>
   return <section><div className="session-strip"><div className="session-head"><h2>{categoryLabel(category)}</h2><span className="session-count">{index+1} / {pool.length}</span></div><RoundProgress answers={answers} total={pool.length}/><CategoryBadge id={q.category}/></div><FeedbackControls compact/><ChoiceCard key={q.id} q={q} onAnswer={async correct=>{setAnswers(prev=>[...prev,correct]);await onRecord({questionId:q.id,correct,answeredAt:Date.now()})}} onNext={()=>{setIndex(i=>i+1);window.scrollTo({top:0,behavior:'auto'})}} nextLabel={index+1<pool.length?'次の問題へ →':'結果を見る'}/><button className="btn" onClick={()=>{setEnded(true);window.scrollTo({top:0,behavior:'auto'})}}>ここで終える・結果を見る</button></section>
@@ -1096,9 +1109,9 @@ function HistoryView({
       </div>
 
       <section className="study-pulse history-pulse" aria-labelledby="history-pulse-title">
-        <h3 id="history-pulse-title">学習量の推移</h3>
+        <h3 id="history-pulse-title">学習回数の推移</h3>
         <p>直近7日間で <strong>{progress.activeDays}日</strong> ・ 延べ <strong>{progress.weeklyTotal}回</strong></p>
-        <WeekChart days={progress.days}/>
+        <WeekCalendar days={progress.days} trend/>
         {progress.weeklyTotal===0&&<p className="chart-empty">直近7日間の学習記録はありません。問題に取り組むと、ここに反映されます。</p>}
       </section>
 
@@ -1106,15 +1119,13 @@ function HistoryView({
       <details className="record-metric-help"><summary>数字の見方</summary>
       <p className="skill-note">選択式と客観採点できるミニ練習の各問題の直近結果のみ。自己採点とカードの自己評価は除外。回答済み5問未満は判断材料不足です。</p></details>
       <div className="weakness-list">{byCategory.map(v=><article className="weakness-card" key={v.cat} data-category={v.cat}>
-        <div className="weakness-heading"><CategoryBadge id={v.cat}/><small>復習時期 {v.due}問</small></div>
-        <div className="weakness-metric weakness-accuracy">
+        <div className="weakness-heading"><CategoryBadge id={v.cat}/><span className="review-indicator" data-due={v.due>0}>{v.due>0?`要復習 ${v.due}問`:v.total?'復習時期の問題なし':'未学習'}</span></div>
+        <div className="weakness-metric weakness-accuracy" data-evidence={v.rate!==null}>
           <div><small>正答率</small><strong>{v.rate===null?'未回答':v.total<5?'参考 '+v.rate+'%':v.rate+'%'}</strong></div>
-          {v.rate!==null?<progress max={100} value={v.rate} aria-label={categoryLabel(v.cat)+'の正答率'}/>:<span className="weakness-metric-empty" aria-hidden="true"/>}
           <small>{v.total? v.correct+'/'+v.total+'問正解'+(v.total<5?' · 判断材料不足':'') : '回答データなし'}</small>
         </div>
         <div className="weakness-metric weakness-coverage">
           <div><small>学習範囲</small><strong>{v.total}/{v.bank}問</strong></div>
-          <progress max={v.bank||1} value={v.total} aria-label={categoryLabel(v.cat)+'の学習範囲'}/>
         </div>
         {choiceQuestionsByCategory(v.cat).length>0&&<button className="btn" onClick={()=>startWeak(v.cat)}>この分野を練習 →</button>}
       </article>)}</div>
