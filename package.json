@@ -17,7 +17,7 @@
     "build": "npm test && tsc -b && vite build && node scripts/build-offline.mjs && npm run test:browser",
     "dev": "vite",
     "preview": "vite preview",
-    "test": "node scripts/check-questions.mjs && node --test scripts/study-progress.test.mjs scripts/study-load.test.mjs",
+    "test": "node scripts/check-questions.mjs && node --test scripts/study-progress.test.mjs scripts/study-load.test.mjs scripts/next-weakness.test.mjs",
     "test:browser": "node scripts/smoke-browser.mjs"
   },
   "type": "module",

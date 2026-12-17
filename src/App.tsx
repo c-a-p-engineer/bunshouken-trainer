@@ -1,3 +1,4 @@
+import { chooseWeakness, type WeaknessPlan } from './lib/next-weakness'
 import { estimateStudyLoad, STARTING_LOAD } from './lib/study-load'
 import { buildStudyShareText, summarizeStudyProgress } from './lib/study-progress'
 import OfflineStatus from './OfflineStatus'
@@ -17,7 +18,6 @@ import {
   choiceQuestionsByCategory,
   diagnosticQuestions,
   freeQuestionsByCategory,
-  questionsByCategory,
   type CategoryId,
   type ChoiceQuestion,
   type FreeQuestion,
@@ -33,7 +33,13 @@ import {
   type Attempt,
 } from './lib/store'
 
-const knownPracticeIds=new Set([...QUESTIONS,...ACTIVITIES].map(q=>q.id))
+const objectiveCatalog=[
+  ...QUESTIONS.filter(q=>q.kind==='choice').map(q=>({id:q.id,category:q.category,kind:'choice' as const})),
+  ...ACTIVITIES.filter(q=>q.mode!=='card').map(q=>({id:q.id,category:q.category,kind:'activity' as const})),
+]
+const choiceById=new Map(QUESTIONS.filter((q):q is ChoiceQuestion=>q.kind==='choice').map(q=>[q.id,q]))
+const activityById=new Map(ACTIVITIES.map(q=>[q.id,q]))
+type StartWeak=(category?:CategoryId)=>void
 
 function CategoryBadge({id}:{id:CategoryId}) {
   return <span className="category-badge" data-category={id}>{categoryLabel(id)}</span>
@@ -156,11 +162,6 @@ function SessionSummary({questions,answers}:{questions:ChoiceQuestion[];answers:
   let best=0,run=0;for(const x of answers){run=x?run+1:0;best=Math.max(best,run)}
   return <div className={'round-summary '+(score===answers.length&&score>0?'perfect':'')}><span className="round-summary-label">{score===answers.length&&score>0?'全問正解！':'今回の学習結果'}</span><div className="round-score">{score}<small> / {answers.length} 問正解</small></div><RoundProgress answers={answers} total={answers.length}/><p>{best>=2&&<>最高 {best} 連続正解 · </>}{new Set(questions.slice(0,answers.length).map(q=>q.category)).size} 分野を練習</p></div>
 }
-function todayCount(attempts: Attempt[]): number {
-  const today = new Date().toDateString()
-  return attempts.filter((a) => new Date(a.answeredAt).toDateString() === today).length
-}
-
 const ReadingContext=createContext<{enabled:boolean;change:(value:boolean)=>void;exam:boolean}>({enabled:true,change:()=>{},exam:false})
 const READING_KEY='bunshouken-trainer:reading-aid:v1'
 function loadReadingAid(){try{return localStorage.getItem(READING_KEY)!=='off'}catch{return true}}
@@ -194,9 +195,11 @@ function FeedbackControls({compact=false}:{compact?:boolean}) {
 export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [labMode,setLabMode]=useState<LabMode|null>(null)
+  const [weakSession,setWeakSession]=useState<WeaknessPlan|null>(null)
+  const [writingTarget,setWritingTarget]=useState<CategoryId|null>(null)
   const [practiceCategory,setPracticeCategory]=useState<CategoryId|null>(null)
-  const openPractice=(category:CategoryId)=>{setPracticeCategory(category);setMenuOpen(false);setEditing(false);setTab('practice');window.scrollTo(0,0)}
-  const openLab=(mode:LabMode)=>{setLabMode(mode);setEditing(false);setMenuOpen(false);setTab('lab');window.scrollTo(0,0)}
+  const openPractice=(category:CategoryId)=>{setWeakSession(null);setPracticeCategory(category);setMenuOpen(false);setEditing(false);setTab('practice');window.scrollTo(0,0)}
+  const openLab=(mode:LabMode)=>{setWeakSession(null);setLabMode(mode);setEditing(false);setMenuOpen(false);setTab('lab');window.scrollTo(0,0)}
   const [feedback,setFeedback]=useState(loadFeedback)
   const [studyPlan,setStudyPlan]=useState(loadStudyPlan)
   const [lightStart,setLightStart]=useState(false)
@@ -225,14 +228,18 @@ export default function App() {
     setAttempts((prev) => [...prev, attempt])
   }, [])
 
-  const stats = useMemo(() => {
-    const total = attempts.length
-    const correct = attempts.filter((a) => a.correct).length
-    const rate = total > 0 ? Math.round((correct / total) * 100) : 0
-    return { total, correct, rate, streak: calcStreak(attempts), today: todayCount(attempts), covered: new Set(attempts.filter(a => knownPracticeIds.has(a.questionId)).map(a => a.questionId)).size }
-  }, [attempts])
-
-  const go = (next: Tab) => { if(next==='quiz')setLightStart(false);if(next==='lab')setLabMode(null);if(next==='practice')setPracticeCategory(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'}) }
+  const practiceHistory=useMemo(()=>attempts.filter(a=>Number.isFinite(a.answeredAt)&&a.answeredAt<=Date.now()),[attempts])
+  const mastery=useMemo(()=>masteryIndex(practiceHistory),[practiceHistory])
+  const weak=chooseWeakness(practiceHistory,objectiveCatalog,mastery,Date.now())
+  const go = (next: Tab) => {setWeakSession(null);setWritingTarget(null);if(next==='quiz')setLightStart(false);if(next==='lab')setLabMode(null);if(next==='practice')setPracticeCategory(null);setMenuOpen(false);setEditing(false);if(next==='mock'&&tab!=='mock')setMockReadingAid(false);setTab(next); window.scrollTo({top:0,behavior:'auto'})}
+  const startWeak:StartWeak=(category)=>{
+    const selected=category?chooseWeakness(practiceHistory,objectiveCatalog.filter(q=>q.category===category),mastery,Date.now()):weak
+    if(!selected){if(category){openPractice(category);return}go(practiceHistory.some(a=>!a.selfScore&&objectiveCatalog.some(q=>q.id===a.questionId))?'practice':'diagnostic');return}
+    go(selected.kind==='choice'?'review':'lab')
+    setWeakSession({...selected,ids:selected.ids.slice(0,Math.min(3,studyPlan.size))})
+    if(selected.kind==='activity')setLabMode('due')
+  }
+  const openWriting=(category:CategoryId)=>{go('writing');setWritingTarget(category)}
   const changeGrade = (g: string) => {
     setGrade(g)
     saveSettings({ grade: g })
@@ -253,7 +260,7 @@ export default function App() {
       {menuOpen&&!focusMode&&<div className="mobile-menu-panel" id="mobile-menu-panel">{TABS.filter(t=>!MOBILE_TABS.some(m=>m.id===t.id)).map(t=><button key={t.id} onClick={()=>go(t.id)} className="btn"><NavIcon tab={t.id}/>{t.label}</button>)}</div>}
       <header className="header">
         <h1>文章検トレーナー</h1>
-        <p className="subtitle">文章読解・作成能力検定（文章検）2級対策・非公式学習アプリ</p>
+        <p className="subtitle">文章検 2級対策・非公式</p>
         <p className="disclaimer">
           このアプリは非公式の学習用アプリです。公益財団法人日本漢字能力検定協会とは関係ありません。
           公式情報は{' '}
@@ -284,22 +291,23 @@ export default function App() {
         {!historyReady&&<p role="status">この端末の学習履歴を読み込み中…</p>}
         {historyReady&&<>
         {tab === 'home' && (
-          <HomeView stats={stats} attempts={attempts} go={go} plan={studyPlan} onPlan={changeStudyPlan} openLab={openLab} openLight={()=>{go('quiz');setLightStart(true)}}/>
+          <HomeView attempts={attempts} go={go} plan={studyPlan} onPlan={changeStudyPlan} openLab={openLab} openLight={()=>{go('quiz');setLightStart(true)}} weak={weak} startWeak={startWeak} openWriting={openWriting}/>
         )}
-        {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} />}
+        {tab === 'diagnostic' && <DiagnosticView onRecord={recordAttempt} startWeak={startWeak} go={go} />}
         {tab === 'mock' && <MockView go={go} onRecord={recordAttempt} />}
         {tab === 'fullmock' && <FullMock onExit={()=>go('home')}/>}
         {tab === 'quiz' && <QuizView key={lightStart?'quiz-light':'quiz'} initialLight={lightStart} attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
-        {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan}/>}
+        {tab === 'review' && <QuizView key="review" review attempts={attempts} onRecord={recordAttempt} go={go} plan={studyPlan} initialWeak={weakSession}/>}
         {tab === 'lessons' && <LessonsView go={go} />}
         {tab === 'practice' && <PracticeView onRecord={recordAttempt} attempts={attempts} plan={studyPlan} onPlan={changeStudyPlan} initialCategory={practiceCategory}/>}
-        {tab === 'writing' && <WritingView onRecord={recordAttempt} openLab={openLab}/>}
-        {tab === 'lab' && <ActivityView attempts={attempts} onRecord={recordAttempt} initialMode={labMode} go={go} size={studyPlan.size}/>}
+        {tab === 'writing' && <WritingView onRecord={recordAttempt} openLab={openLab} initialCategory={writingTarget}/>}
+        {tab === 'lab' && <ActivityView attempts={attempts} onRecord={recordAttempt} initialMode={labMode} initialWeak={weakSession} go={go} size={studyPlan.size}/>}
         {tab === 'history' && (
           <HistoryView
             attempts={attempts}
             go={go}
-            openPractice={openPractice}
+            startWeak={startWeak}
+            weak={weak}
             onClear={async () => {
               await clearAttempts()
               setAttempts([])
@@ -332,17 +340,25 @@ export default function App() {
 
 // ================= ホーム =================
 
-function PassPrep({attempts,go}:{attempts:Attempt[];go:(tab:Tab)=>void}){
+function PassPrep({attempts,go,openWriting}:{attempts:Attempt[];go:(tab:Tab)=>void;openWriting:(c:CategoryId)=>void}){
  const latest=latestAttempts(attempts)
  const writingCats:CategoryId[]=['summary','letter','essay']
- const rows=writingCats.map(category=>({category,completed:QUESTIONS.filter(q=>q.kind==='free'&&q.category===category&&latest.get(q.id)?.selfScore).length,format:QUESTIONS.some(q=>q.kind==='free'&&q.category===category&&q.rowLimit&&latest.get(q.id)?.selfScore&&latest.get(q.id)?.correct)}))
- const known=QUESTIONS.filter(q=>q.kind==='choice'&&latest.has(q.id))
- const due=known.filter(q=>masteryFor(attempts,q.id).due<=Date.now()).length
- const next=rows.some(x=>!x.format)?{tab:'writing' as const,label:'本番行数の記述を練習',why:'要約・通信文・論説文の指定行数を確認する'}:due?{tab:'review' as const,label:'復習対象 '+due+'問に取り組む',why:'忘れかけた内容を確認する'}:{tab:'fullmock' as const,label:'通し模試で実力を確認',why:'90分で初見の問題を解き、得点と時間配分を確認する'}
+ const rows=writingCats.map(category=>({category,completed:QUESTIONS.some(q=>q.kind==='free'&&q.category===category&&q.rowLimit&&latest.get(q.id)?.selfScore)}))
  const [checks,setChecks]=useState<boolean[]>(()=>{try{const x=JSON.parse(localStorage.getItem('bunshouken-trainer:paper-check:v1')??'[]');return [0,1,2].map(i=>x[i]===true)}catch{return [false,false,false]}})
- const labels=['22字詰めの用紙で要約を練習した','手紙を指定行数・形式で書いた','四段落の論説文を指定行数内で書いた']
+ const labels=['要旨と理由を、指定行数内にまとめた','通信文を用紙に書き、宛先・要件・期限を確認した','論説文に事実・意見・根拠・異論への反論を入れた']
  const change=(i:number,checked:boolean)=>{const next=checks.map((x,j)=>j===i?checked:x);setChecks(next);try{localStorage.setItem('bunshouken-trainer:paper-check:v1',JSON.stringify(next))}catch{/* session only */}}
- return <section className="pass-prep"><div className="session-head"><h3>合格に向けた実践練習</h3></div><p>遊びで基礎を鍛え、書く力と時間配分を通し模試で確認する。</p><div className="prep-writing">{rows.map(x=><div key={x.category}><strong>{categoryLabel(x.category)}</strong><span>{x.completed}問 自己採点済み</span><span>{x.format?'本番行数練習済み':'本番行数は要練習'}</span></div>)}</div><div className="prep-next"><small>次のおすすめ</small><button className="btn primary" onClick={()=>go(next.tab)}>{next.label} →</button><small>{next.why}</small></div><button className="btn" onClick={()=>go('fullmock')}>90分通し模試・3セット</button><details><summary>紙での本番準備チェック</summary>{labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}<p className="skill-note">自己記録です。公式得点・合格率の予測ではありません。</p><a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式問題例・標準解答</a></details></section>
+ return <section className="pass-prep compact-prep" aria-labelledby="prep-title">
+   <h2 id="prep-title">2級の本番対策</h2>
+   <div className="prep-links">
+     <button className="btn" onClick={()=>go('fullmock')}>90分通し模試 →</button>
+     <details><summary>本番行数の記述を選ぶ</summary><div className="prep-links">{rows.map(x=><button key={x.category} className="btn category-tile" data-category={x.category} onClick={()=>openWriting(x.category)}>{categoryLabel(x.category)} <small>{x.completed?'自己採点済み':'未記録'}</small></button>)}</div></details>
+   </div>
+   <details className="prep-paper"><summary>紙での本番準備チェック</summary>
+     {labels.map((x,i)=><label className="prep-check" key={x}><input type="checkbox" checked={checks[i]} onChange={e=>change(i,e.target.checked)}/>{x}</label>)}
+     <p className="skill-note">2級は90分・200点満点、合格基準は70％程度。アプリの自己評価や練習正答率は、本番の得点・合否ではありません。</p>
+     <a href="https://www.kanken.or.jp/bunshouken/materials/example.html" target="_blank" rel="noreferrer">公式の問題例・標準解答</a> ・ <a href="https://www.kanken.or.jp/bunshouken/materials/degree.html" target="_blank" rel="noreferrer">公式の審査・合格基準</a>
+   </details>
+ </section>
 }
 
 function StudyShare({progress}:{progress:ReturnType<typeof summarizeStudyProgress>}) {
@@ -381,134 +397,54 @@ function WeekChart({days}:{days:ReturnType<typeof summarizeStudyProgress>['days'
   </ol>
 }
 
-function StudyRoute({attempts,plan,onPlan,go,openLab,openLight}:{attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void;go:(t:Tab)=>void;openLab:(mode:LabMode)=>void;openLight:()=>void}) {
-  const now=new Date()
-  const progress=summarizeStudyProgress(attempts,now)
+function WeaknessAction({weak,startWeak,hasEvidence,small=false}:{weak:WeaknessPlan|null;startWeak:StartWeak;hasEvidence:boolean;small?:boolean}){
+  const label=weak?(weak.reason==='wrong'?'間違えた問題を解き直す':'復習時期の問題を解く'):hasEvidence?'分野を選んで練習':'実力診断を始める'
+  const why=weak?categoryLabel(weak.category)+(weak.reason==='wrong'?' · 直近の誤答から':' · 復習のタイミング'):hasEvidence?'いま解き直す問題はありません。':'履歴がまだないので、10問で現在地をチェック。'
+  return <div className={'weakness-action'+(small?' is-small':'')}>
+    <div><span className="route-kicker">優先する練習</span><p>{why}</p></div>
+    <button type="button" className="btn primary weak-start" onClick={()=>startWeak()}>{label} <span aria-hidden="true">→</span></button>
+  </div>
+}
+function StudyRoute({attempts,plan,onPlan,go,openLight,weak,startWeak}:{attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void;go:(t:Tab)=>void;openLight:()=>void;weak:WeaknessPlan|null;startWeak:StartWeak}) {
+  const progress=summarizeStudyProgress(attempts)
   const latest=latestAttempts(attempts)
-  const mastery=useMemo(()=>masteryIndex(attempts),[attempts])
-  const isDue=(id:string)=>latest.has(id)&&(mastery.get(id)?.due??0)<=now.getTime()
-  const choiceDue=QUESTIONS.filter(q=>q.kind==='choice'&&isDue(q.id)).length
-  const labDue=ACTIVITIES.filter(q=>q.mode==='card'?latest.get(q.id)?.correct===false:isDue(q.id)).length
+  const evidence=objectiveCatalog.some(q=>{const a=latest.get(q.id);return a&&!a.selfScore&&a.answeredAt<=Date.now()})
   const canDraw=QUESTIONS.some(q=>q.kind==='choice'&&(plan.style!=='new'||!latest.has(q.id))&&(plan.style!=='short'||isShortQuestion(q)))
-  return <>
-    <section className="study-route" aria-labelledby="study-route-title">
-      <div className="study-route-main">
-        <span className="eyebrow">今日の学習ルート</span>
-        <h2 id="study-route-title">{choiceDue+labDue?'思い出して、定着。':'まずは、小さな1セット。'}</h2>
-        <p>{choiceDue+labDue?'復習の時期が来た問題から。余裕があれば次のセットへ。':'初めは基礎から。慣れた分野は、少しずつ難しい問題へ。'}</p>
-        <div className="route-actions">
-          {choiceDue>0&&<button className="btn primary" onClick={()=>go('review')}>選択式を復習 · {Math.min(plan.size,choiceDue)}問 →</button>}
-          {labDue>0&&<button className={'btn '+(choiceDue?'':'primary')} onClick={()=>openLab('due')}>ミニ練習を復習 · {Math.min(plan.size,labDue)}問・枚 →</button>}
-          <button className={'btn hero-cta '+(choiceDue+labDue?'':'primary')} onClick={()=>go('quiz')} disabled={!canDraw}>{plan.size}問チャレンジ →</button>
-          {!canDraw&&<p>条件に合う問題がありません。下の出題設定で条件を変更できます。</p>}
-        </div>
-        <details className="study-route-settings"><summary>出題設定 · {plan.size}問 · {plan.style==='new'?'未回答のみ':plan.style==='short'?'短文中心':'おまかせ'}</summary><StudyPicker plan={plan} onChange={onPlan}/><button className="btn study-light-entry" onClick={openLight}>今日は短い基礎問題を1問だけ</button></details>
+  return <section className="study-route" aria-label="学習の入口">
+    <div className="study-route-main">
+      <WeaknessAction weak={weak} startWeak={startWeak} hasEvidence={evidence}/>
+      <div className="route-actions">
+        <button className="btn hero-cta" onClick={()=>go('quiz')} disabled={!canDraw}>今日の練習 {plan.size}問 →</button>
+        <details className="study-route-settings"><summary>出題設定</summary><StudyPicker plan={plan} onChange={onPlan}/><button className="btn study-light-entry" onClick={openLight}>短い基礎問題を1問だけ</button></details>
       </div>
-      <div className="study-pulse">
-        <h3>今日の足あと</h3>
-        <div className="pulse-total"><strong>{progress.today}</strong><span>回取り組んだ</span></div>
-        <p>初めて {progress.firstToday}回 ・ 2回目以降 {progress.repeatToday}回</p>
-        <p>直近7日で {progress.activeDays}日 ・ 計{progress.weeklyTotal}回</p>
-        <WeekChart days={progress.days}/>
-        {progress.weeklyTotal===0&&<p className="chart-empty">問題に取り組むと、ここに棒が伸びていきます。</p>}
-        <button type="button" className="btn study-chart-link" onClick={()=>go('history')}>分野別のグラフを見る →</button>
-        <StudyShare progress={progress}/>
+      {!canDraw&&<p className="skill-note">条件に合う問題がありません。出題設定を変更してください。</p>}
+    </div>
+    <div className="study-pulse home-pulse">
+      <div className="pulse-header">
+        <div><h2>学習記録</h2><p className="pulse-total">今日 <strong>{progress.today}</strong>回 <span>・ 7日間 {progress.activeDays}日学習</span></p></div>
+        <button type="button" className="btn study-chart-link" onClick={()=>go('history')}>記録を見る <span aria-hidden="true">→</span></button>
       </div>
-    </section>
-    <ol className="study-flow" aria-label="おすすめの学習の流れ">
-      <li><strong>解く</strong><small>短いセットから</small></li>
-      <li><strong>振り返る</strong><small>答えの根拠を読む</small></li>
-      <li><strong>思い出す</strong><small>復習時期にもう一度</small></li>
-    </ol>
-  </>
+      <WeekChart days={progress.days}/>
+    </div>
+  </section>
 }
 
-function HomeView({
-  stats,
-  attempts,
-  go,plan,onPlan,openLab,openLight,
-}: {
-  openLight:()=>void
-  openLab:(mode:LabMode)=>void
-  plan:StudyPlan
-  onPlan:(p:StudyPlan)=>void
-  stats: { total: number; correct: number; rate: number; streak: number; today: number; covered: number }
-  attempts: Attempt[]
-  go: (tab: Tab) => void
-}) {
-  return (
-    <section>
-      <StudyRoute attempts={attempts} plan={plan} onPlan={onPlan} go={go} openLab={openLab} openLight={openLight}/>
-      <div className="play-launch"><div><span className="eyebrow">PLAY & LEARN</span><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める <span aria-hidden="true">→</span></button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div>
-      <PassPrep attempts={attempts} go={go}/><OfflineStatus/><div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
-      <div className="quick-launch">
-        {([{id:'lab',title:'ミニ練習',desc:'並べ替え・カード・穴埋め'},{id:'review',title:'定着・復習',desc:'復習時期の問題を解く'},{id:'practice',title:'分野別演習',desc:'得意・苦手を選ぶ'},{id:'writing',title:'記述練習',desc:'下書きから気軽に'},{id:'fullmock',title:'90分通し模試',desc:'記述を含む本番対策'},{id:'mock',title:'ミニ模試',desc:'選択式12問'},{id:'lessons',title:'攻略ノート',desc:'7分野の解き方'},{id:'diagnostic',title:'実力診断',desc:'10問で現在地を確認'}] as {id:Tab;title:string;desc:string}[]).map(t=><button key={t.id} className="launch-card" onClick={()=>go(t.id)}><span className="launch-icon"><NavIcon tab={t.id}/></span><span><strong>{t.title}</strong><small>{t.desc}</small></span><span className="launch-arrow" aria-hidden="true">›</span></button>)}
+function HomeView({attempts,go,plan,onPlan,openLab,openLight,weak,startWeak,openWriting}:{
+  attempts:Attempt[];go:(t:Tab)=>void;plan:StudyPlan;onPlan:(p:StudyPlan)=>void;openLab:(m:LabMode)=>void;
+  openLight:()=>void;weak:WeaknessPlan|null;startWeak:StartWeak;openWriting:(c:CategoryId)=>void;
+}){
+  return <section>
+    <StudyRoute attempts={attempts} plan={plan} onPlan={onPlan} go={go} openLight={openLight} weak={weak} startWeak={startWeak}/>
+    <PassPrep attempts={attempts} go={go} openWriting={openWriting}/>
+    <div className="home-resume"><button className="btn" onClick={()=>go('writing')}>✎ 記述の続き・問題を選ぶ <span aria-hidden="true">›</span></button></div>
+    <details className="home-extras"><summary>ほかの練習・攻略ノート</summary>
+      <div className="play-launch"><div><h2>ことばで遊ぼう</h2><p>タップ・パズル・カードで文章力を鍛える。</p></div><button className="btn primary" onClick={()=>openLab('mixed')}>ミニゲームを始める →</button><button className="btn" onClick={()=>openLab('match')}>ことばペアで遊ぶ</button></div>
+      <div className="home-extra-buttons">
+        <button className="btn" onClick={()=>go('practice')}>分野別演習</button><button className="btn" onClick={()=>go('mock')}>ミニ模試</button><button className="btn" onClick={()=>go('lessons')}>攻略ノート</button>
       </div>
-      <div className="stat-cards">
-        <div className="stat-card">
-          <span className="stat-num">{stats.today}</span>
-          <span className="stat-label">今日の回答数</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-num">{stats.total}</span>
-          <span className="stat-label">累計回答数</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-num">{stats.rate}%</span>
-          <span className="stat-label">全演習の達成率</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-num">{stats.streak}日</span>
-          <span className="stat-label">連続学習日数</span>
-        </div>
-      </div>
-
-      <SkillMap attempts={attempts} go={go} openLab={openLab} />
-      <div className="coverage"><strong>問題バンクの学習範囲</strong><span>{stats.covered} / {QUESTIONS.length+ACTIVITIES.length}問・枚に回答</span><progress max={QUESTIONS.length+ACTIVITIES.length} value={stats.covered} aria-label="回答済みの問題数" /></div><details className="bank-details"><summary>収録問題（{QUESTIONS.length}問＋ミニ練習{ACTIVITIES.length}問・枚）</summary>
-      <ul className="category-list">
-        {CATEGORIES.map((c) => (
-          <li key={c.id}>
-            <strong>{c.label}</strong>：{questionsByCategory(c.id).length}問 — {c.description}
-          </li>
-        ))}
-      </ul></details>
-      <details className="exam-facts">
-        <summary>試験の概要（2級）</summary>
-        <ul>
-          <li>実施団体：公益財団法人日本漢字能力検定協会</li>
-          <li>級：2級は最上位級</li>
-          <li>試験時間：90分</li>
-          <li>配点：200点満点</li>
-          <li>合格の目安：約70%</li>
-          <li>出題領域：基礎力（語彙・文法）／読解力（意味内容・資料分析・文章構成）／作成力（構成・表現・論説文・通信文）</li>
-        </ul>
-        <p>
-          詳しくは{' '}
-          <a href="https://www.kanken.or.jp/bunshouken/" target="_blank" rel="noreferrer">
-            文章検 公式サイト
-          </a>
-          {' '}をご確認ください。
-        </p>
-      </details>
-
-    </section>
-  )
-}
-
-function SkillMap({attempts,go,openLab}:{attempts:Attempt[];go:(tab:Tab)=>void;openLab:(mode:LabMode)=>void}) {
-  const latest=latestAttempts(attempts)
-  const mastery=useMemo(()=>masteryIndex(attempts),[attempts])
-  const now=Date.now()
-  const wrong=QUESTIONS.filter(q=>q.kind==='choice'&&latest.has(q.id)&&(mastery.get(q.id)?.due??0)<=now).length
-  const objective=[...QUESTIONS.filter(q=>q.kind==='choice'),...ACTIVITIES.filter(q=>q.mode!=='card')]
-  const recovered=objective.filter(q=>mastery.get(q.id)?.level===3).length
-  const dueActivities=ACTIVITIES.filter(q=>q.mode==='card'?latest.get(q.id)?.correct===false:latest.has(q.id)&&(mastery.get(q.id)?.due??0)<=now).length
-  return <section className="skill-map"><div className="session-head"><h3>スキルマップ</h3><span className="eyebrow">7 SKILLS</span></div>
-    <div className="review-banner"><div><strong>{wrong+dueActivities}問</strong> 復習時期 <small>選択式 {wrong}問・ミニ練習 {dueActivities}問</small><small>定着レベル3：{recovered}問</small></div><div className="mastery-actions"><button className="btn primary" onClick={()=>go('review')}>選択式を復習</button><button className="btn" onClick={()=>dueActivities?openLab('due'):go('lab')}>{dueActivities?'ミニ練習を復習':'ミニ練習へ'}</button></div></div>
-    <div className="skills-grid">{CATEGORIES.map(c=>{
-      const questions=objective.filter(q=>q.category===c.id), completed=questions.filter(q=>latest.has(q.id)).length, correct=questions.filter(q=>mastery.get(q.id)?.level===3).length
-      return <article key={c.id} className="skill-tile category-tile" data-category={c.id}><strong>{c.label}</strong><small>{completed===0?'未着手':correct===questions.length?'全問達成':`到達 ${correct} / ${questions.length}`}</small><progress max={questions.length} value={correct} aria-label={c.label+'の定着問題数'} /><small>演習済 {completed}問</small></article>
-    })}</div><p className="skill-note">定着は24時間以上空けた正答を重ねてレベル3に到達した問題です。選択式・ミニ練習（単語カードを除く）が対象。1・3・7日を目安に復習します。公式合格判定とは別です。</p></section>
+    </details>
+    <OfflineStatus/>
+  </section>
 }
 
 // ================= 選択式問題の共通コンポーネント =================
@@ -591,7 +527,7 @@ function AnswerReview({questions,answers}:{questions:ChoiceQuestion[];answers:(b
 
 // ================= 実力診断 =================
 
-function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> }) {
+function DiagnosticView({onRecord,startWeak,go}:{onRecord:(a:Attempt)=>Promise<void>;startWeak:StartWeak;go:(t:Tab)=>void}) {
   const [questions] = useState<ChoiceQuestion[]>(() => diagnosticQuestions())
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<boolean[]>([])
@@ -634,6 +570,8 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
             ? '練習の目安（70%）をクリアしました！ 本番の合否を示すものではありません。'
             : '練習の目安（70%）には届きませんでした。弱点を復習しましょう。'}
         </p>
+        {answers.some(a=>!a)&&<button className="btn primary" onClick={()=>startWeak()}>間違えた問題を復習 →</button>}
+        <button className="btn" onClick={()=>go('history')}>学習記録を見る →</button>
         <AnswerReview questions={questions} answers={answers}/>
         <h3>カテゴリ別結果</h3>
         <ul className="category-list">
@@ -669,10 +607,10 @@ function DiagnosticView({ onRecord }: { onRecord: (a: Attempt) => Promise<void> 
 
 // ================= 一問一答 =================
 
-function QuizView({onRecord,go,attempts,review=false,plan,initialLight=false}:{onRecord:(a:Attempt)=>Promise<void>;go:(tab:Tab)=>void;attempts:Attempt[];review?:boolean;plan:StudyPlan;initialLight?:boolean}){
+function QuizView({onRecord,go,attempts,review=false,plan,initialLight=false,initialWeak=null}:{onRecord:(a:Attempt)=>Promise<void>;go:(tab:Tab)=>void;attempts:Attempt[];review?:boolean;plan:StudyPlan;initialLight?:boolean;initialWeak?:WeaknessPlan|null}){
   const fresh=()=>createStudyPool(attempts,plan,review)
   const lightPlan:StudyPlan={size:1,style:'short'}
-  const [pool,setPool]=useState(()=>initialLight?createStudyPool(attempts,lightPlan,false,undefined,true):fresh())
+  const [pool,setPool]=useState(()=>initialWeak?.kind==='choice'?initialWeak.ids.flatMap(id=>choiceById.get(id)??[]):initialLight?createStudyPool(attempts,lightPlan,false,undefined,true):fresh())
   const [index,setIndex]=useState(0)
   const [answers,setAnswers]=useState<boolean[]>([])
   const [ended,setEnded]=useState(false)
@@ -686,7 +624,7 @@ function QuizView({onRecord,go,attempts,review=false,plan,initialLight=false}:{o
   const missed = pool.filter((_,i)=>answers[i]===false)
   const score=answers.filter(Boolean).length
   let combo=0;for(let i=answers.length-1;i>=0&&answers[i];i--)combo++
-  const title=retry?'間違えた問題の解き直し':light?'短い基礎問題':review?'定着・復習':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':`${pool.length}問チャレンジ`
+  const title=retry?'間違えた問題の解き直し':initialWeak?'弱点・復習':light?'短い基礎問題':review?'定着・復習':plan.style==='short'?'短文チャレンジ':plan.style==='new'?'新しい問題':`${pool.length}問チャレンジ`
   const canContinue=finished&&fresh().length>0
   const lightPool=finished&&!light&&!review&&missed.length>0?createStudyPool(attempts,lightPlan,false,undefined,true):[]
   useEffect(()=>{if(moveFocus.current){focusRef.current?.focus({preventScroll:true});moveFocus.current=false}},[pool,index,finished])
@@ -941,10 +879,10 @@ function FreeCard({
 const ACTIVITY_LABELS:Record<ActivityMode,{title:string;desc:string}>={
  order:{title:'文章組み立て',desc:'タップで文を並べる'},error:{title:'誤文発見',desc:'おかしい文を見抜く'},card:{title:'単語カード',desc:'思い出してから裏返す'},blank:{title:'穴埋め記述',desc:'短い答えを入力する'},match:{title:'ことばペア',desc:'対応するカードをつなぐ'}
 }
-function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[];onRecord:(a:Attempt)=>Promise<void>;initialMode:LabMode|null;go:(t:Tab)=>void;size:number}){
+function ActivityView({attempts,onRecord,initialMode,initialWeak,go,size}:{attempts:Attempt[];onRecord:(a:Attempt)=>Promise<void>;initialMode:LabMode|null;initialWeak?:WeaknessPlan|null;go:(t:Tab)=>void;size:number}){
  const [mode,setMode]=useState<LabMode|null>(initialMode)
  const [roundSize,setRoundSize]=useState(initialMode==='mixed'||initialMode==='match'?3:size)
- const titleOf=(m:LabMode)=>m==='mixed'?'ミックス練習':m==='due'?'ミニ練習の復習':ACTIVITY_LABELS[m].title
+ const titleOf=(m:LabMode)=>m==='mixed'?'ミックス練習':m==='due'?(initialWeak?'弱点・ミニ練習':'ミニ練習の復習'):ACTIVITY_LABELS[m].title
  const latest=latestAttempts(attempts)
  const due=(q:Activity)=>q.mode==='card'?latest.get(q.id)?.correct===false:latest.has(q.id)&&masteryFor(attempts,q.id).due<=Date.now()
  const makePool=(m:LabMode)=>{
@@ -954,7 +892,7 @@ function ActivityView({attempts,onRecord,initialMode,go,size}:{attempts:Attempt[
    while(remaining.length&&selected.length<roundSize){const p=priority(remaining[0]);let i=remaining.findIndex(q=>priority(q)===p&&q.mode!==selected[selected.length-1]?.mode);if(i<0)i=0;selected.push(remaining.splice(i,1)[0])}
    return selected
  }
- const [pool,setPool]=useState<Activity[]>(()=>initialMode?makePool(initialMode):[])
+ const [pool,setPool]=useState<Activity[]>(()=>initialWeak?.kind==='activity'?initialWeak.ids.flatMap(id=>activityById.get(id)??[]):initialMode?makePool(initialMode):[])
  const [index,setIndex]=useState(0)
  const [answers,setAnswers]=useState<boolean[]>([])
  const [ended,setEnded]=useState(false)
@@ -1003,12 +941,12 @@ function ActivityCard({q,onRecord,onNext}:{q:Activity;onRecord:(c:boolean)=>Prom
  </article>
 }
 
-function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<void>;openLab:(m:ActivityMode)=>void }) {
+function WritingView({ onRecord,openLab,initialCategory }: { onRecord: (a: Attempt) => Promise<void>;openLab:(m:ActivityMode)=>void;initialCategory:CategoryId|null }) {
   const [lastWriting]=useState(()=>{try{const id=localStorage.getItem('bunshouken-trainer:last-writing:v1');return QUESTIONS.find((q):q is FreeQuestion=>q.kind==='free'&&q.id===id)}catch{return undefined}})
-  const [category, setCategory] = useState<CategoryId>(lastWriting?.category??'summary')
-  const [formatOnly,setFormatOnly]=useState(!!lastWriting?.rowLimit)
+  const [category, setCategory] = useState<CategoryId>(initialCategory??lastWriting?.category??'summary')
+  const [formatOnly,setFormatOnly]=useState(!!initialCategory||!!lastWriting?.rowLimit)
   const getPool=(cat:CategoryId,format:boolean)=>freeQuestionsByCategory(cat).filter(q=>!format||q.rowLimit)
-  const [index, setIndex] = useState(()=>lastWriting?Math.max(0,getPool(lastWriting.category,!!lastWriting.rowLimit).findIndex(q=>q.id===lastWriting.id)):0)
+  const [index, setIndex] = useState(()=>!initialCategory&&lastWriting?Math.max(0,getPool(lastWriting.category,!!lastWriting.rowLimit).findIndex(q=>q.id===lastWriting.id)):0)
   const pool = getPool(category,formatOnly)
   const q = pool[index]
   useEffect(()=>{if(q)try{localStorage.setItem('bunshouken-trainer:last-writing:v1',q.id)}catch{/* session only */}},[q])
@@ -1075,13 +1013,15 @@ function WritingView({ onRecord,openLab }: { onRecord: (a: Attempt) => Promise<v
 function HistoryView({
   attempts,
   go,
-  openPractice,
+  startWeak,
+  weak,
   onClear,
   onImport,
 }: {
   attempts: Attempt[]
   go: (tab: Tab) => void
-  openPractice: (category:CategoryId)=>void
+  startWeak:StartWeak
+  weak:WeaknessPlan|null
   onClear: () => Promise<void>
   onImport: (list: Attempt[]) => Promise<void>
 }) {
@@ -1090,8 +1030,6 @@ function HistoryView({
 
   const progress=summarizeStudyProgress(attempts)
   const total = attempts.length
-  const correct = attempts.filter((a) => a.correct).length
-  const rate = total > 0 ? Math.round((correct / total) * 100) : 0
 
   const byCategory=useMemo(()=>{
     const objective=[...QUESTIONS.filter(q=>q.kind==='choice'),...ACTIVITIES.filter(q=>q.mode!=='card')]
@@ -1099,6 +1037,10 @@ function HistoryView({
     return CATEGORIES.map(c=>{const pool=objective.filter(q=>q.category===c.id),answered=pool.filter(q=>latest.has(q.id)),correct=answered.filter(q=>latest.get(q.id)?.correct).length,due=answered.filter(q=>masteryFor(attempts,q.id).due<=Date.now()).length;return {cat:c.id,bank:pool.length,total:answered.length,correct,rate:answered.length?Math.round(correct/answered.length*100):null,due}})
       .sort((a,b)=>a.total<5&&b.total>=5?1:a.total>=5&&b.total<5?-1:(a.rate??101)-(b.rate??101))
   },[attempts])
+
+  const objectiveTotal=byCategory.reduce((n,c)=>n+c.total,0)
+  const objectiveCorrect=byCategory.reduce((n,c)=>n+c.correct,0)
+  const rate=objectiveTotal?Math.round(objectiveCorrect/objectiveTotal*100):0
 
   const wrong = useMemo(() => {
     const latest = new Map<string, Attempt>()
@@ -1136,15 +1078,16 @@ function HistoryView({
 
   return (
     <section>
-      <h2>履歴・弱点分析</h2>
-      <div className="stat-cards">
+      <h2>学習記録・弱点</h2>
+      <WeaknessAction weak={weak} startWeak={startWeak} hasEvidence={byCategory.some(x=>x.total>0)} small/>
+      <div className="stat-cards record-totals">
         <div className="stat-card">
           <span className="stat-num">{total}</span>
           <span className="stat-label">累計回答数</span>
         </div>
         <div className="stat-card">
-          <span className="stat-num">{rate}%</span>
-          <span className="stat-label">全演習の達成率</span>
+          <span className="stat-num">{objectiveTotal?rate+'%':'—'}</span>
+          <span className="stat-label">客観問題の正答率</span>
         </div>
         <div className="stat-card">
           <span className="stat-num">{calcStreak(attempts)}日</span>
@@ -1159,8 +1102,9 @@ function HistoryView({
         {progress.weeklyTotal===0&&<p className="chart-empty">直近7日間の学習記録はありません。問題に取り組むと、ここに反映されます。</p>}
       </section>
 
-      <h3>分野別の弱点・学習範囲</h3>
-      <p className="skill-note">選択式と客観採点できるミニ練習の各問題の直近結果のみ。自己採点とカードの自己評価は除外。回答済み5問未満は判断材料不足です。</p>
+      <h3>分野別の正答率と学習範囲</h3>
+      <details className="record-metric-help"><summary>数字の見方</summary>
+      <p className="skill-note">選択式と客観採点できるミニ練習の各問題の直近結果のみ。自己採点とカードの自己評価は除外。回答済み5問未満は判断材料不足です。</p></details>
       <div className="weakness-list">{byCategory.map(v=><article className="weakness-card" key={v.cat} data-category={v.cat}>
         <div className="weakness-heading"><CategoryBadge id={v.cat}/><small>復習時期 {v.due}問</small></div>
         <div className="weakness-metric weakness-accuracy">
@@ -1172,9 +1116,11 @@ function HistoryView({
           <div><small>学習範囲</small><strong>{v.total}/{v.bank}問</strong></div>
           <progress max={v.bank||1} value={v.total} aria-label={categoryLabel(v.cat)+'の学習範囲'}/>
         </div>
-        {choiceQuestionsByCategory(v.cat).length>0&&<button className="btn" onClick={()=>openPractice(v.cat)}>この分野を練習 →</button>}
+        {choiceQuestionsByCategory(v.cat).length>0&&<button className="btn" onClick={()=>startWeak(v.cat)}>この分野を練習 →</button>}
       </article>)}</div>
 
+      <StudyShare progress={progress}/>
+      <details className="record-more"><summary>復習リスト・バックアップ</summary>
       <h3>定着・復習</h3>
       <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>復習時期の{wrong.length}問から復習 →</button>
       {wrong.length === 0 ? (
@@ -1224,6 +1170,7 @@ function HistoryView({
         </button>
       </div>
       {message && <p className="result ok">{message}</p>}
+      </details>
     </section>
   )
 }
