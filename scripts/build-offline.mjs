@@ -15,10 +15,16 @@ for(const n of [192,512])writeFileSync(path.join(root,'icon-'+n+'.png'),png(n))
 const walk=(dir)=>readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(dir,e.name)):[path.join(dir,e.name)])
 const files=walk(root).map(p=>path.relative(root,p).split(path.sep).join('/')).filter(p=>p!=='sw.js').sort()
 if(!files.includes('index.html')||!files.some(p=>p.startsWith('assets/')&&p.endsWith('.js')))throw Error('PWA build missing entry')
-const digest=createHash('sha256');for(const p of files){digest.update(p);digest.update(readFileSync(path.join(root,p)))}
+const digest=createHash('sha256').update(readFileSync(new URL(import.meta.url)));for(const p of files){digest.update(p);digest.update(readFileSync(path.join(root,p)))}
 const version=digest.digest('hex').slice(0,16)
 const sw=`const PREFIX='bunshouken-trainer-offline-';const CACHE=PREFIX+'${version}';const FILES=${JSON.stringify(files)};const ROOT=self.registration.scope;
-self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES.map(file=>new Request(new URL(file,ROOT),{cache:'reload'})))));});
+// Activate only after a complete shell is cached. Do not reload open pages;
+// an in-progress answer stays on screen while future navigations use this worker.
+self.addEventListener('install',event=>{event.waitUntil((async()=>{
+ const cache=await caches.open(CACHE);
+ await cache.addAll(FILES.map(file=>new Request(new URL(file,ROOT),{cache:'reload'})));
+ await self.skipWaiting();
+})());});
 self.addEventListener('activate',event=>{event.waitUntil(Promise.all([caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE).map(k=>caches.delete(k)))),self.clients.claim()]));});
 self.addEventListener('fetch',event=>{const req=event.request;const url=new URL(req.url);if(req.method!=='GET'||url.origin!==self.location.origin||!url.href.startsWith(ROOT))return;
 if(req.mode==='navigate'){event.respondWith((async()=>{

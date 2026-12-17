@@ -12,7 +12,12 @@ const browser=process.env.CHROME_BIN||['google-chrome','chromium','chromium-brow
 if(!browser){console.log('Browser smoke skipped: Chromium/Chrome not found');process.exit(0)}
 const base='/bunshouken-trainer/',root=path.resolve('dist')
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'}
-let indexMode='original'
+let indexMode='legacy',legacyWorker=true
+const fileList=JSON.parse(readFileSync(path.join(root,'sw.js'),'utf8').match(/const FILES=(\[[^\n;]+\]);/)[1])
+const legacySource=`const ROOT=self.registration.scope,CACHE='bunshouken-trainer-offline-legacy';
+self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(${JSON.stringify(fileList)}))));
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',e=>{if(e.request.mode==='navigate')e.respondWith(caches.open(CACHE).then(c=>c.match(new URL('index.html',ROOT))).then(r=>r||fetch(e.request)));});`
 const server=createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost')
  if(!url.pathname.startsWith(base)){res.writeHead(404).end();return}
@@ -22,8 +27,10 @@ const server=createServer((req,res)=>{
   const isIndex=target===path.join(root,'index.html')
   if(isIndex&&indexMode==='unavailable'){res.writeHead(503).end();return}
   res.writeHead(200,{'Content-Type':mime[path.extname(target)]||'application/octet-stream'})
+  if(legacyWorker&&target===path.join(root,'sw.js')){res.end(legacySource);return}
   const content=readFileSync(target)
-  res.end(isIndex&&indexMode==='updated'?content.toString('utf8').replace('</head>','<meta name="test-deployed-revision" content="new"></head>'):content)
+  const revision=indexMode==='updated'?'new':indexMode==='legacy'?'old':null
+  res.end(isIndex&&revision?content.toString('utf8').replace('</head>','<meta name="test-deployed-revision" content="'+revision+'"></head>'):content)
  }catch{res.writeHead(404).end()}
 })
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -53,6 +60,21 @@ try{
  await cdp('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:2,mobile:true})
  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true})
  await cdp('Page.navigate',{url});await wait('!!document.querySelector(".play-launch")','home');await width('home 360px')
+ // Seed the legacy cache, see the old HTML despite a new server version, and verify
+ // activation without closing the open controlled tab, user intervention or data clearing.
+ await wait('!!navigator.serviceWorker.controller','legacy worker controls the initial tab')
+ const hasRevision=(rev)=>`document.querySelector('meta[name="test-deployed-revision"]')?.content===${JSON.stringify(rev)}`
+ indexMode='updated'
+ await cdp('Page.reload')
+ await wait(hasRevision('old'),'normal reload reproduces the cached old HTML')
+ await evaluate('localStorage.setItem("test-preserved-draft","答案");window.__updateWithoutReload=true')
+ legacyWorker=false
+ await evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)')
+ await wait('caches.keys().then(keys=>keys.filter(k=>k.startsWith("bunshouken-trainer-offline-")).length===1&&!keys.includes("bunshouken-trainer-offline-legacy"))','new worker activates while old tab stays open')
+ await wait('window.__updateWithoutReload===true&&('+hasRevision('old')+')','activation does not reload a live answer')
+ await cdp('Page.reload')
+ await wait(hasRevision('new')+'&&localStorage.getItem("test-preserved-draft")==="答案"','ordinary F5 loads the new HTML and retains local storage')
+ indexMode='original'
  await wait('document.querySelectorAll(".week-stamps li").length===7','7 local days')
  await wait('[...document.querySelectorAll(".week-stamps-bar")].length===7&&[...document.querySelectorAll(".week-stamps-bar")].every(e=>e.getBoundingClientRect().height===0)','empty graph does not show false activity')
  await clickText('.mobile-dock button','記録');await wait('document.querySelectorAll(".history-pulse .week-stamps li").length===7','weekly chart on history page')
@@ -204,7 +226,7 @@ try{
  await wait('Number(document.querySelector(".pulse-total strong")?.textContent)>0','saved attempts remain after new HTML arrives')
  indexMode='unavailable'
  await cdp('Page.navigate',{url:url+'?deployment=unavailable'})
- await wait(`!!document.querySelector(".study-route")&&!document.querySelector('meta[name="test-deployed-revision"]')`,'origin 503 falls back to the complete cached shell')
+ await wait(`!!document.querySelector(".study-route")&&document.querySelector('meta[name="test-deployed-revision"]')?.content==="new"`,'origin 503 falls back to the complete cached shell')
  if(errors.length)throw Error('Runtime errors: '+errors.join('\n'))
  console.log('Browser smoke OK: mobile 320/360/430, desktop 1280, diagnostic scroll and category colors, progress and sharing, pair game, low-load quiz, adaptive difficulty, targeted retry, saved writing, full exam resume, new HTML online and cached fallback')
 }finally{
