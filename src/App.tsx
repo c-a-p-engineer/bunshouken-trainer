@@ -370,6 +370,17 @@ function StudyShare({progress}:{progress:ReturnType<typeof summarizeStudyProgres
   </details>
 }
 
+function WeekChart({days}:{days:ReturnType<typeof summarizeStudyProgress>['days']}) {
+  const maxCount=Math.max(1,...days.map(day=>day.count))
+  return <ol className="week-stamps" aria-label="直近7日間、日ごとの学習回数">
+    {days.map((day,i)=><li key={day.date} data-active={String(day.count>0)} data-today={String(i===6)} aria-current={i===6?'date':undefined}>
+      <strong title={day.count+'回'}>{day.count<1000?day.count:Math.floor(day.count/100)/10+'k'}<span className="study-sr">{day.count>=1000?'（'+day.count+'回）、':'回、'}</span></strong>
+      <span className="week-stamps-track" aria-hidden="true"><span className="week-stamps-bar" style={{height:(day.count/maxCount*100)+'%'}}/></span>
+      <small>{i===6?'今日':day.label}</small>
+    </li>)}
+  </ol>
+}
+
 function StudyRoute({attempts,plan,onPlan,go,openLab,openLight}:{attempts:Attempt[];plan:StudyPlan;onPlan:(p:StudyPlan)=>void;go:(t:Tab)=>void;openLab:(mode:LabMode)=>void;openLight:()=>void}) {
   const now=new Date()
   const progress=summarizeStudyProgress(attempts,now)
@@ -398,11 +409,9 @@ function StudyRoute({attempts,plan,onPlan,go,openLab,openLight}:{attempts:Attemp
         <div className="pulse-total"><strong>{progress.today}</strong><span>回取り組んだ</span></div>
         <p>初めて {progress.firstToday}回 ・ 2回目以降 {progress.repeatToday}回</p>
         <p>直近7日で {progress.activeDays}日 ・ 計{progress.weeklyTotal}回</p>
-        <ol className="week-stamps" aria-label="直近7日間、日ごとの学習回数">
-          {progress.days.map((day,i)=><li key={day.date} data-active={String(day.count>0)} data-today={String(i===6)} aria-current={i===6?'date':undefined}>
-            <small>{i===6?'今日':day.label}</small><strong>{day.count}<span className="study-sr">回</span></strong>
-          </li>)}
-        </ol>
+        <WeekChart days={progress.days}/>
+        {progress.weeklyTotal===0&&<p className="chart-empty">問題に取り組むと、ここに棒が伸びていきます。</p>}
+        <button type="button" className="btn study-chart-link" onClick={()=>go('history')}>分野別のグラフを見る →</button>
         <StudyShare progress={progress}/>
       </div>
     </section>
@@ -1079,6 +1088,7 @@ function HistoryView({
   const fileRef = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
 
+  const progress=summarizeStudyProgress(attempts)
   const total = attempts.length
   const correct = attempts.filter((a) => a.correct).length
   const rate = total > 0 ? Math.round((correct / total) * 100) : 0
@@ -1142,9 +1152,28 @@ function HistoryView({
         </div>
       </div>
 
+      <section className="study-pulse history-pulse" aria-labelledby="history-pulse-title">
+        <h3 id="history-pulse-title">学習量の推移</h3>
+        <p>直近7日間で <strong>{progress.activeDays}日</strong> ・ 延べ <strong>{progress.weeklyTotal}回</strong></p>
+        <WeekChart days={progress.days}/>
+        {progress.weeklyTotal===0&&<p className="chart-empty">直近7日間の学習記録はありません。問題に取り組むと、ここに反映されます。</p>}
+      </section>
+
       <h3>分野別の弱点・学習範囲</h3>
       <p className="skill-note">選択式と客観採点できるミニ練習の各問題の直近結果のみ。自己採点とカードの自己評価は除外。回答済み5問未満は判断材料不足です。</p>
-      <div className="weakness-list">{byCategory.map(v=><article className="weakness-card" key={v.cat}><div className="weakness-heading"><strong>{categoryLabel(v.cat)}</strong><span>{v.rate===null?'未回答':v.total<5?'参考 '+v.rate+'%':v.rate+'%'}</span></div><progress max={v.bank||1} value={v.total} aria-label={categoryLabel(v.cat)+'の学習範囲'}/><small>{v.total}/{v.bank}問に回答 · 復習時期 {v.due}問{v.total<5?' · 判断材料不足':''}</small><button className="btn" onClick={()=>openPractice(v.cat)}>この分野を練習 →</button></article>)}</div>
+      <div className="weakness-list">{byCategory.map(v=><article className="weakness-card" key={v.cat} data-category={v.cat}>
+        <div className="weakness-heading"><CategoryBadge id={v.cat}/><small>復習時期 {v.due}問</small></div>
+        <div className="weakness-metric weakness-accuracy">
+          <div><small>正答率</small><strong>{v.rate===null?'未回答':v.total<5?'参考 '+v.rate+'%':v.rate+'%'}</strong></div>
+          {v.rate!==null?<progress max={100} value={v.rate} aria-label={categoryLabel(v.cat)+'の正答率'}/>:<span className="weakness-metric-empty" aria-hidden="true"/>}
+          <small>{v.total? v.correct+'/'+v.total+'問正解'+(v.total<5?' · 判断材料不足':'') : '回答データなし'}</small>
+        </div>
+        <div className="weakness-metric weakness-coverage">
+          <div><small>学習範囲</small><strong>{v.total}/{v.bank}問</strong></div>
+          <progress max={v.bank||1} value={v.total} aria-label={categoryLabel(v.cat)+'の学習範囲'}/>
+        </div>
+        {choiceQuestionsByCategory(v.cat).length>0&&<button className="btn" onClick={()=>openPractice(v.cat)}>この分野を練習 →</button>}
+      </article>)}</div>
 
       <h3>定着・復習</h3>
       <button className="btn primary" onClick={()=>go('review')} disabled={wrong.length===0}>復習時期の{wrong.length}問から復習 →</button>

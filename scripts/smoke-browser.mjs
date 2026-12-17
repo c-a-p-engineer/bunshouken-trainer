@@ -1,6 +1,6 @@
 import {spawn,spawnSync} from 'node:child_process'
 import {createServer} from 'node:http'
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {readFileSync,mkdtempSync,rmSync,writeFileSync,mkdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
@@ -47,6 +47,10 @@ try{
  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true})
  await cdp('Page.navigate',{url});await wait('!!document.querySelector(".play-launch")','home');await width('home 360px')
  await wait('document.querySelectorAll(".week-stamps li").length===7','7 local days')
+ await wait('[...document.querySelectorAll(".week-stamps-bar")].length===7&&[...document.querySelectorAll(".week-stamps-bar")].every(e=>e.getBoundingClientRect().height===0)','empty graph does not show false activity')
+ await clickText('.mobile-dock button','記録');await wait('document.querySelectorAll(".history-pulse .week-stamps li").length===7','weekly chart on history page')
+ await wait('!document.querySelector(".weakness-accuracy progress")','unanswered categories have no fabricated percentage bar')
+ await clickText('.mobile-dock button','ホーム');await wait('!!document.querySelector(".play-launch")','back to study after viewing charts')
  await evaluate('(()=>{Object.defineProperty(navigator,"share",{configurable:true,value:async data=>{window._shareText=data.text;throw new DOMException("cancel","AbortError")}});Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window._copied=text}}});return true})()')
  await click('.study-share summary');await width('share 360px')
  await wait('document.querySelector(".study-share textarea").value.includes("https://c-a-p-engineer.github.io/bunshouken-trainer/")&&!document.querySelector(".study-share textarea").value.includes("今日は")','default preview excludes progress')
@@ -88,6 +92,11 @@ try{
  await wait('document.querySelector(".session-head h2")?.textContent==="短い基礎問題"&&document.querySelector(".session-count")?.textContent==="1 / 1"','opt-in light question')
  await click('.mobile-back');await wait('!!document.querySelector(".home-resume")','home after light question')
  await wait('Number(document.querySelector(".pulse-total strong").textContent)>0','saved attempt on progress')
+ await wait('document.querySelector(".week-stamps li[data-today=true] .week-stamps-bar")?.getBoundingClientRect().height>0','answer updates today’s bar')
+ await clickText('.mobile-dock button','記録')
+ await wait('!!document.querySelector(".weakness-accuracy progress")','answered category has an accuracy bar')
+ await width('history chart 360px')
+ await clickText('.mobile-dock button','ホーム');await wait('!!document.querySelector(".study-share")','return home with recent history')
  await click('.study-share summary')
  await click('.study-share input[type=checkbox]')
  await wait('document.querySelector(".study-share textarea").value.includes("今日は")','opt-in counts')
@@ -110,8 +119,28 @@ try{
  const errorsAt2=choices.filter(q=>q.category==='vocab'&&q.difficulty===2).slice(0,2)
  const now=Date.now()
  const warm=seeds.map((q,i)=>({questionId:q.id,correct:true,answeredAt:now-20000+i*100}))
- async function assertAdapted(records,difficulty){
+ const yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);yesterday.setHours(12,0,0,0)
+ const chartData=[...warm.map(a=>({...a,answeredAt:now})),{questionId:seeds[0].id,correct:false,answeredAt:yesterday.getTime()},{questionId:errorsAt2[0].id,correct:false,answeredAt:yesterday.getTime()+10}]
+ async function seedStudyHistory(records){
   await evaluate('new Promise((resolve,reject)=>{const req=indexedDB.open("bunshouken-trainer",1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction("attempts","readwrite"),store=tx.objectStore("attempts");store.clear();for(const a of '+JSON.stringify(records)+')store.add(a);tx.oncomplete=()=>{db.close();resolve(true)};tx.onerror=()=>{db.close();reject(tx.error)}}})')
+ }
+ await seedStudyHistory(chartData)
+ await cdp('Page.reload');await wait('document.querySelector(".pulse-total strong")?.textContent==="4"','today has four attempts')
+ await wait('(()=>{const b=[...document.querySelectorAll(".week-stamps-bar")].map(e=>e.getBoundingClientRect().height);return b.length===7&&b[5]>0&&b[6]>b[5]&&b.slice(0,5).every(n=>n===0)})()','same-scale bars differ for yesterday and today')
+ if(process.env.BUN_SCREENSHOT_DIR){
+  mkdirSync(process.env.BUN_SCREENSHOT_DIR,{recursive:true})
+  await evaluate('document.querySelector(".study-pulse").scrollIntoView({block:"start"})')
+  const img=await cdp('Page.captureScreenshot',{format:'png'});writeFileSync(path.join(process.env.BUN_SCREENSHOT_DIR,'study-home-320.png'),Buffer.from(img.data,'base64'))
+ }
+ await clickText('.mobile-dock button','記録')
+ await wait('!!document.querySelector(".weakness-accuracy progress")','history uses objective latest attempts')
+ await width('history chart 320px')
+ if(process.env.BUN_SCREENSHOT_DIR){
+  await evaluate('document.querySelector(".history-pulse").scrollIntoView({block:"start"})')
+  const img=await cdp('Page.captureScreenshot',{format:'png'});writeFileSync(path.join(process.env.BUN_SCREENSHOT_DIR,'study-history-320.png'),Buffer.from(img.data,'base64'))
+ }
+ async function assertAdapted(records,difficulty){
+  await seedStudyHistory(records)
   await cdp('Page.reload');await wait('!!document.querySelector(".study-route")','history loaded after injected trial')
   await clickText('.tabs button','カテゴリ演習');await wait('!!document.querySelector(".category-grid .category-btn")','category study')
   await clickText('.category-grid .category-btn','語彙');await wait('!!document.querySelector(".question-card .option")','adaptive question')
