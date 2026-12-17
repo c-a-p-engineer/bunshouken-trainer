@@ -21,7 +21,15 @@ const sw=`const PREFIX='bunshouken-trainer-offline-';const CACHE=PREFIX+'${versi
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES.map(file=>new Request(new URL(file,ROOT),{cache:'reload'})))));});
 self.addEventListener('activate',event=>{event.waitUntil(Promise.all([caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(PREFIX)&&k!==CACHE).map(k=>caches.delete(k)))),self.clients.claim()]));});
 self.addEventListener('fetch',event=>{const req=event.request;const url=new URL(req.url);if(req.method!=='GET'||url.origin!==self.location.origin||!url.href.startsWith(ROOT))return;
-if(req.mode==='navigate'){event.respondWith(caches.open(CACHE).then(cache=>cache.match(new URL('index.html',ROOT))).then(hit=>hit||fetch(req)));return;}
+if(req.mode==='navigate'){event.respondWith((async()=>{
+ let response,networkError;
+ try{response=await fetch(req,{cache:'no-cache'});if(response.status<500)return response;}catch(error){networkError=error;}
+ const cache=await caches.open(CACHE);
+ const offlinePage=await cache.match(new URL('index.html',ROOT));
+ if(offlinePage)return offlinePage;
+ if(response)return response;
+ throw networkError;
+})());return;}
 const relative=url.href.slice(ROOT.length);if(!FILES.includes(relative))return;event.respondWith(caches.open(CACHE).then(cache=>cache.match(req)).then(hit=>hit||fetch(req)));});
 self.addEventListener('message',event=>{if(event.data==='SKIP_WAITING')self.skipWaiting();});
 `

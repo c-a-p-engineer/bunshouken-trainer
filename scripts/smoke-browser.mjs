@@ -12,12 +12,19 @@ const browser=process.env.CHROME_BIN||['google-chrome','chromium','chromium-brow
 if(!browser){console.log('Browser smoke skipped: Chromium/Chrome not found');process.exit(0)}
 const base='/bunshouken-trainer/',root=path.resolve('dist')
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'}
+let indexMode='original'
 const server=createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost')
  if(!url.pathname.startsWith(base)){res.writeHead(404).end();return}
  const target=path.resolve(root,decodeURIComponent(url.pathname.slice(base.length)||'index.html'))
  if(!target.startsWith(root+path.sep)){res.writeHead(403).end();return}
- try{res.writeHead(200,{'Content-Type':mime[path.extname(target)]||'application/octet-stream'});res.end(readFileSync(target))}catch{res.writeHead(404).end()}
+ try{
+  const isIndex=target===path.join(root,'index.html')
+  if(isIndex&&indexMode==='unavailable'){res.writeHead(503).end();return}
+  res.writeHead(200,{'Content-Type':mime[path.extname(target)]||'application/octet-stream'})
+  const content=readFileSync(target)
+  res.end(isIndex&&indexMode==='updated'?content.toString('utf8').replace('</head>','<meta name="test-deployed-revision" content="new"></head>'):content)
+ }catch{res.writeHead(404).end()}
 })
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 const url='http://127.0.0.1:'+server.address().port+base
@@ -189,8 +196,17 @@ try{
  await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[tap]})
  await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
  await wait('document.querySelector(".diagnostic-strip .session-count")?.textContent==="2 / 10"','tap advances to second diagnostic question')
+ // The installed worker must not pin the old HTML after an online deployment.
+ await cdp('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+ indexMode='updated'
+ await cdp('Page.navigate',{url:url+'?deployment=updated'})
+ await wait(`!!navigator.serviceWorker.controller&&document.querySelector('meta[name="test-deployed-revision"]')?.content==="new"`,'active service worker serves new HTML online')
+ await wait('Number(document.querySelector(".pulse-total strong")?.textContent)>0','saved attempts remain after new HTML arrives')
+ indexMode='unavailable'
+ await cdp('Page.navigate',{url:url+'?deployment=unavailable'})
+ await wait(`!!document.querySelector(".study-route")&&!document.querySelector('meta[name="test-deployed-revision"]')`,'origin 503 falls back to the complete cached shell')
  if(errors.length)throw Error('Runtime errors: '+errors.join('\n'))
- console.log('Browser smoke OK: mobile 320/360/430, desktop 1280, diagnostic scroll and category colors, progress and sharing, pair game, low-load quiz, adaptive difficulty, targeted retry, saved writing, full exam resume, offline reload')
+ console.log('Browser smoke OK: mobile 320/360/430, desktop 1280, diagnostic scroll and category colors, progress and sharing, pair game, low-load quiz, adaptive difficulty, targeted retry, saved writing, full exam resume, new HTML online and cached fallback')
 }finally{
  try{await cdp('Browser.close',{},false)}catch{}
  chrome.kill();await sleep(300);server.close();rmSync(profile,{recursive:true,force:true})
